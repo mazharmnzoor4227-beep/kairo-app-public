@@ -183,13 +183,11 @@ object Llm {
     // cools down for 2 minutes and drops to the end of the ladder, so routing does
     // not keep hammering a dead route while a working one waits behind it.
     val coolUntil = HashMap<String, Long>()
-    fun noteFailure(sel: String) { coolUntil[sel] = System.currentTimeMillis() + 120_000
-        coolUntil[sel.substringBefore(":")] = System.currentTimeMillis() + 30_000 }
-    fun noteSuccess(sel: String) { coolUntil.remove(sel); coolUntil.remove(sel.substringBefore(":")) }
-    fun cooling(sel: String): Boolean {
-        val now = System.currentTimeMillis()
-        return (coolUntil[sel] ?: 0) > now || (coolUntil[sel.substringBefore(":")] ?: 0) > now
-    }
+    // PDF fix: model-only cooldown — one dead model must never block healthy
+    // models on the same provider.
+    fun noteFailure(sel: String) { coolUntil[sel] = System.currentTimeMillis() + 120_000 }
+    fun noteSuccess(sel: String) { coolUntil.remove(sel) }
+    fun cooling(sel: String): Boolean = (coolUntil[sel] ?: 0) > System.currentTimeMillis()
 
     /** Real key check before anything is saved: the provider's own model list must answer with this key
      *  (paid providers too, unlike freeModels). Success returns the listed models; failure means the key
@@ -334,9 +332,36 @@ object Llm {
         val manualSel = manual?.takeIf { it.substringBefore(":") in con }?.let { live(it) }
         // Mazhar 2026-12-15: choose kiya hua model hi chale — manual pick par
         // koi doosra provider/model jawab nahi dega, fail ho to wahi error dikhe.
-        if (manualSel != null) return listOf(manualSel)
+        // One capability exception (PDF vision guard): a text-only / agy manual
+        // pick physically cannot see an image, so vision work falls through to
+        // the Auto vision ladder instead of failing on that one candidate.
+        // Manual pick runs FIRST (never pushed behind routing/seeds); the
+        // Auto ladder stays behind it only as failover if it errors/rate-limits.
+        val manualFirst = manualSel?.takeIf { !(needsVision &&
+            (it.substringBefore(":") == AGY || !Attach.vision(it.substringAfter(":")))) }
         val agyManual = manualSel != null && manualSel.substringBefore(":") == AGY
+        // PDF workstreams 1+2 seeds: always in the ladder when their provider is
+        // connected, even if the picker cache is empty or the model carries the
+        // paid flag (xAI). Groq retired llama-3.3-70b-versatile, so live() maps
+        // that exact seed to Groq's recommended replacement instead of a 404.
+        val toolSeeds = listOfNotNull(
+            if ("gemini" in con) "gemini:gemini-2.5-flash" else null,
+            if ("groq" in con) live("groq:llama-3.3-70b-versatile") else null,
+            if ("xai" in con && Vault.keys("xai").isNotEmpty()) "xai:grok-3-mini" else null)
+        val chatSeeds = listOfNotNull(
+            if ("gemini" in con) "gemini:gemini-2.5-flash-lite" else null,
+            if ("gemini" in con) "gemini:gemini-2.5-flash" else null,
+            if ("groq" in con) live("groq:llama-3.3-70b-versatile") else null,
+            if ("xai" in con && Vault.keys("xai").isNotEmpty()) "xai:grok-3-mini" else null)
+        fun tinyChat(sel: String): Boolean {
+            val m = sel.substringAfter(":").lowercase()
+            return Regex("-(1b|3b|7b|8b|9b)(-|$|:)").containsMatchIn(m) ||
+                m.contains("llama-3.1-8b") || m.contains("llama-3.2-1b") ||
+                m.contains("llama-3.2-3b") || m.contains("-tiny") || m.contains("-nano")
+        }
         val pool = LinkedHashSet<String>()
+        if (needsTools) pool.addAll(toolSeeds)
+        if (route == ToolFix29.Route.CHAT) pool.addAll(chatSeeds)
         // Vision work (image/video/PDF): vision-capable models first, from the live
         // list AND known catalogue, so an empty cache never ends in
         // "none of the connected models can see images" while Gemini is connected.
@@ -430,13 +455,42 @@ object Llm {
                 else -> withManual
             }
         }
-        // Connector/tool work: Gemini's tool route (OpenAI-compat) rejects far
-        // more often than Groq/OpenRouter native function calling, especially
-        // with new AQ. keys — try it after other tool providers, not first.
-        val finalOut = if (needsTools && out.any { it.substringBefore(":") != "gemini" && it != AGY_SEL })
-            out.filter { it.substringBefore(":") != "gemini" } + out.filter { it.substringBefore(":") == "gemini" }
-            else out
-        return finalOut.distinct().take(8)
+        // PDF fix: Gemini keeps its interleaved priority on tool routes too
+        // (extra_body rejection fixed in Agent22). xai/Grok joins Auto only as
+        // last-resort fallback when a saved key exists and free models fail.
+        val xaiFallback = if ("xai" in con && Vault.keys("xai").isNotEmpty() &&
+            out.none { it.substringBefore(":") == "xai" }) listOf("xai:grok-4") else emptyList()
+        var base = (out + xaiFallback).distinct()
+        // Vision guard (PDF workstream 5): needsVision NEVER routes to agy or a
+        // text-only model, whatever route/ordering produced the list above.
+        if (needsVision) base = base.filter { it != AGY_SEL &&
+            Attach.vision(it.substringAfter(":")) }
+        val guaranteed0 = when {
+            needsTools -> toolSeeds
+            route == ToolFix29.Route.CHAT -> chatSeeds
+            else -> emptyList()
+        }.filter { !needsVision || Attach.vision(it.substringAfter(":")) }
+        // Model-only cooldown stays honoured inside the guaranteed block.
+        val guaranteed = guaranteed0.filter { !cooling(it) } +
+            guaranteed0.filter { cooling(it) }
+        // Main chat never lands on a tiny 3B/8B parrot model when a smart fast
+        // seed is connected (PDF workstream 2); tiny stays only as last resort.
+        if (route == ToolFix29.Route.CHAT && !needsTools && guaranteed.isNotEmpty())
+            base = base.filter { !tinyChat(it) }
+        val ladder = when {
+            // Chat: smart fast seeds first, in the PDF preference order.
+            route == ToolFix29.Route.CHAT && !needsTools && guaranteed.isNotEmpty() ->
+                (guaranteed + base).distinct()
+            // Tool work: existing route priority keeps the first slots, then the
+            // guaranteed tool-capable seeds — they can never be cut by take(8),
+            // so a 400 tool_use_failed / 429 always has a next model to retry.
+            guaranteed.isNotEmpty() ->
+                (base.take(3) + guaranteed + base.drop(3)).distinct()
+            else -> base
+        }
+        return (listOfNotNull(manualFirst) + ladder).distinct()
+            .filter { !needsVision || (it != AGY_SEL &&
+            Attach.vision(it.substringAfter(":"))) }.take(8)
     }
 
     fun autoConnect(p: String) = bg.launch {
@@ -567,7 +621,7 @@ object Llm {
                 val url = "https://generativelanguage.googleapis.com/v1beta/models/" +
                     model.removePrefix("models/") + ":streamGenerateContent?alt=sse"
                 val c = conn(url, keys[i], "gemini", body.toString())
-                c.readTimeout = if (fast) 20000 else 35000
+                c.readTimeout = if (fast) 8000 else 12000
                 val code = try { c.responseCode } catch (e: java.net.SocketTimeoutException) {
                     lastErr = "Gemini timed out waiting for the first token"; continue }
                 if (code !in 200..299) {
@@ -582,7 +636,7 @@ object Llm {
                     c.inputStream.bufferedReader().use { rd ->
                         var gotData = false
                         while (true) {
-                            c.readTimeout = if (gotData) 60000 else if (fast) 20000 else 35000
+                            c.readTimeout = if (gotData) 60000 else if (fast) 8000 else 12000
                             val line = try { rd.readLine() } catch (e: java.net.SocketTimeoutException) {
                                 if (!gotData) { lastErr = "Gemini timed out waiting for the first token"; break } else throw e } ?: break
                             if (line.startsWith("data:")) gotData = true
@@ -856,7 +910,15 @@ fun FreeModelList(onPicked: () -> Unit) {
 /** One-tap OAuth through the Lumi token broker (Cloudflare Worker). GitHub and Google; tokens are kept in the encrypted vault. */
 object Broker {
     const val URL_BASE = "https://lumi-broker.mazharmnzoor4227.workers.dev"
-    fun family(slug: String): String? = when { slug == "github" -> "github"; slug.startsWith("google") || slug == "gmail" -> "google"; else -> null }
+    /** Broker OAuth family per connector slug (PDF workstream 6): Google
+     *  services share one grant; Slack/Figma/Asana/HubSpot/Discord each map to
+     *  their own broker provider so one-tap sign-in reaches them. */
+    fun family(slug: String): String? = when {
+        slug == "github" -> "github"
+        slug.startsWith("google") || slug == "gmail" -> "google"
+        slug in setOf("slack", "figma", "asana", "hubspot", "discord") -> slug
+        else -> null
+    }
     var pending by mutableStateOf<String?>(null)
     fun toggle(ctx: android.content.Context, slug: String, name: String, fallbackUrl: String) {
         val fam = family(slug)
@@ -886,8 +948,8 @@ object Broker {
                     // Verify against the service right away so the account name is real and a
                     // dead token never shows as Connected; the github_* tools read the token
                     // from the vault on every message, so they work from the next message on.
-                    if (fam == "github") Links.verify("github")
-                    Toasts.show((if (fam == "github") "GitHub" else "Google") + " connected"); done = true; break
+                    Links.verify(slug)
+                    Toasts.show(name + " connected"); done = true; break
                 }
                 if (o?.optString("status") in listOf("error", "failed")) {
                     Toasts.show("Sign-in failed" + (o?.optString("error")?.takeIf { it.isNotBlank() }?.let { ": " + it.take(120) } ?: "") + ". Tap Connect to try again.")

@@ -1,5 +1,0 @@
-{"app":"Kairo","version":"2.9.3","versionCode":24,"applicationId":"com.mazharansari.lumi","commit":"00422ee",
-"source":"source/","apk":"apk/Kairo-2.9.3.apk","keystore":"signing/lumi-release.jks","keystoreProperties":"signing/keystore.properties","keyAlias":"lumi",
-"signerSha256":"3b38bb19690b1506e237b120c24871ea8d727aff841ea24538101fb4a0d9c15c",
-"build":"bash build.sh","requires":["JDK 17","Android SDK platform 36","ANDROID_HOME"],
-"output":"source/app/build/outputs/apk/release/","rules":["Never generate a new signing key","Keep applicationId","Bump versionCode each release"]}

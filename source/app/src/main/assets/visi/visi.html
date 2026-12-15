@@ -1,0 +1,62 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden}canvas{display:block;width:100%;height:100%;touch-action:none}</style>
+<script>/*__VP__*/</script>
+<script src="visi.bundle.js"></script></head><body><canvas id="c"></canvas><script>
+(function(){
+var vp=window.__VP||{};
+var q=new URLSearchParams(location.search);
+function P(k,d){return vp[k]||q.get(k)||d;}
+var figure=P('figure','visitor'), feeling=P('feeling','warm'), form=P('form','figure');
+var activity=P('activity','idle'), framing=P('framing','bust'), still=P('still','0')==='1';
+var bgHex=(P('bg','17171c')+'').replace('#','');
+var bgR=parseInt(bgHex.substr(0,2),16)/255, bgG=parseInt(bgHex.substr(2,2),16)/255, bgB=parseInt(bgHex.substr(4,2),16)/255;
+document.documentElement.style.background='#'+bgHex;
+document.body.style.background='#'+bgHex;
+// Android WebView on Mali GPUs composites a TRANSPARENT WebGL canvas as
+// invisible (avatar gayab). Force an opaque canvas cleared to the avatar
+// disc colour so the real visi figure always composites on the phone.
+// preserveDrawingBuffer makes visiSnapshot() return the real frame.
+var origGetContext=HTMLCanvasElement.prototype.getContext;
+HTMLCanvasElement.prototype.getContext=function(type,attrs){
+  if(type==='webgl'||type==='experimental-webgl'||type==='webgl2'){
+    attrs=Object.assign({},attrs||{},{alpha:false,premultipliedAlpha:false,preserveDrawingBuffer:true,antialias:true});
+  }
+  return origGetContext.call(this,type,attrs);
+};
+if(window.WebGLRenderingContext){
+  var realClearColor=WebGLRenderingContext.prototype.clearColor;
+  WebGLRenderingContext.prototype.clearColor=function(){return realClearColor.call(this,bgR,bgG,bgB,1);};
+}
+var canvas=document.getElementById('c');
+canvas.style.background='#'+bgHex;
+var visi=VisiCore.createVisi({figure:figure,restingMood:feeling,ballWhileWorking:false});
+if(form==='ball') visi.form('ball');
+function setActivity(a){activity=a; if(a==='listen'||a==='listening')visi.listen(); else if(a==='think'||a==='thinking')visi.think(); else if(a==='speak'||a==='speaking')visi.speak(); else if(a==='work'||a==='working')visi.work(); else visi.idle();}
+var mounted=false;
+function start(){
+  if(mounted) return;
+  if(canvas.clientWidth<2||canvas.clientHeight<2){requestAnimationFrame(start);return;}
+  mounted=true;
+  setActivity(activity);
+  VisiCore.mount(canvas,visi,{framing:framing==='face'?'face':'bust',still:still});
+}
+if(window.ResizeObserver){new ResizeObserver(function(){start();}).observe(canvas);}
+start();
+window.visiInit=function(f,feel,fo){window.visiSetFigure(f);window.visiSetFeeling(feel);window.visiSetForm(fo);};
+window.visiSetFigure=function(f){figure=f; if(f)visi.character({figure:f});};
+window.visiSetFeeling=function(name,hold){if(!name)return; feeling=name; visi.setRestingMood(name); visi.feel(name,hold?{hold:hold}:undefined);};
+window.visiSetForm=function(f){form=f; if(f==='ball'||f==='figure')visi.form(f);};
+window.visiSetActivity=function(a){setActivity(a);};
+window.visiAccent=function(name){try{visi.accent(name);}catch(e){}};
+window.visiVoice=function(level){try{visi.voice(level==null?null:Math.max(0,Math.min(1,level)));}catch(e){}};
+window.visiSnapshot=function(){
+  try{
+    var off=document.createElement('canvas'); off.width=256; off.height=256;
+    var ctx=off.getContext('2d');
+    ctx.fillStyle='#'+bgHex; ctx.fillRect(0,0,256,256);
+    ctx.drawImage(canvas,0,0,256,256);
+    return off.toDataURL('image/png');
+  }catch(e){return '';}
+};
+})();
+</script></body></html>

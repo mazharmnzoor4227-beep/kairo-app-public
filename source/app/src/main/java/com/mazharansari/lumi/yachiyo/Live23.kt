@@ -157,6 +157,8 @@ class PcmPlayer(val rate: Int) {
 object StreamTts {
     private const val TAG = "StreamTts"
     @Volatile private var cancelled = false
+    /** Live call: the named call voices are phone-TTS presets, so cloud voices must not override the pick. */
+    @Volatile var forcePhone = false
     @Volatile private var ws: WebSocket? = null
     val speaking = MutableStateFlow(false)
     var lastEngine = ""
@@ -177,7 +179,7 @@ object StreamTts {
         val pre = StringBuilder()
         try {
             val eng = S.ch("voiceEngine", "Auto")
-            if ((eng == "Auto" || eng == "Higgs") && Higgs.usable()) {
+            if (!forcePhone && (eng == "Auto" || eng == "Higgs") && Higgs.usable()) {
                 val r = higgsLive(deltas, pre, total)
                 if (r != 0 || cancelled) return r == 1 && !cancelled
                 Log.w(TAG, "Higgs live failed before audio; falling back")
@@ -262,9 +264,9 @@ object StreamTts {
     suspend fun sentence(ctx: Context, raw: String): Boolean = withContext(Dispatchers.IO) {
         val s = clean(raw).trim(); if (s.isEmpty()) return@withContext true
         val eng = S.ch("voiceEngine", "Auto")
-        if ((eng == "Auto" || eng == "ElevenLabs") && Eleven.usable() && elevenStream(s)) { lastEngine = "ElevenLabs"; return@withContext !cancelled }
+        if (!forcePhone && (eng == "Auto" || eng == "ElevenLabs") && Eleven.usable() && elevenStream(s)) { lastEngine = "ElevenLabs"; return@withContext !cancelled }
         if (cancelled) return@withContext false
-        if ((eng == "Auto" || eng == "Kokoro") && Kokoro.ready(ctx)) {
+        if (!forcePhone && (eng == "Auto" || eng == "Kokoro") && Kokoro.ready(ctx)) {
             val p = PcmPlayer(Kokoro.rate(ctx))
             try { if (Kokoro.speak(ctx, s, p)) { lastEngine = "Kokoro"; p.drain(); return@withContext !cancelled } } finally { p.stop() }
         }

@@ -445,6 +445,7 @@ fun Composer(placeholder: String, dashed: Boolean, streaming: Boolean, modifier:
                         Text(efforts[effortIdx], fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                     Spacer(Modifier.weight(1f))
+                    PromptIconBtn(Ic.Phone, "Live call", 15.dp, on = false) { fm.clearFocus(); onVoice() }
                     if (sp.active) PromptEqBtn { sp.stop() }
                     else PromptIconBtn(Ic.MicNone, "Dictate", 15.dp, on = false) { fm.clearFocus(); perm.launch(Manifest.permission.RECORD_AUDIO) }
                     val canSend = text.isNotBlank() || atts.isNotEmpty()
@@ -802,7 +803,7 @@ fun UserBubble(m: Msg) {
 /** Thinking: the brand mark spinning smoothly with a gentle breathe, left aligned under the user message. */
 @Composable
 fun ThinkingDots() {
-    Box(Modifier.padding(vertical = 4.dp)) { AiOrbFace(OrbPose.THINKING, 30.dp) }
+    Box(Modifier.padding(vertical = 4.dp)) { VisiAvatar(S.choice["header.visiFigure"] ?: "visitor", S.choice["header.visiMood"] ?: "warm", S.choice["header.visiForm"] ?: "figure", "think", 34.dp, framing = "face") }
 }
 
 @Composable
@@ -811,7 +812,7 @@ fun AiMsg(chatId: String, botId: String?, m0: Msg, isLast: Boolean, onTool: () -
     // recomposition entirely; cleaned/classified text comes from MsgPrepCache.
     val prep = remember(m0.id, m0.text) { MsgPrepCache.get(m0) }
     val m = remember(m0, prep) { val base = if (prep.cleaned === m0.text || m0.text.isEmpty()) m0 else m0.copy(text = prep.cleaned)
-        base.copy(text = base.text.replace(Regex("\\[\\[OPTIONS:[^\\]]*\\]\\]"), "").trimEnd()) }
+        base.copy(text = base.text.replace(Regex("\\[\\[OPTIONS:[^\\]]*\\]\\]"), "").replace("[[CONNECT_FREE_KEY]]", "").trimEnd()) }
     val p = pal
     val serif = S.ch("respFont", "Sans") == "Serif"
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -828,7 +829,7 @@ fun AiMsg(chatId: String, botId: String?, m0: Msg, isLast: Boolean, onTool: () -
             // Main chat: small white AI Orb (thinking while streaming), never the old avatar.
             // Bots keep their own avatar.
             if (bot != null) BotSlot(chatId, m, bot, true)
-            else AiOrbFace(if (m.streaming) OrbPose.THINKING else OrbPose.IDLE, 30.dp)
+            else VisiAvatar(S.choice["header.visiFigure"] ?: "visitor", S.choice["header.visiMood"] ?: "warm", S.choice["header.visiForm"] ?: "figure", if (m.streaming) "think" else "idle", 34.dp, framing = "face")
             Text(bot?.name ?: Brand.NAME, color = p.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 8.dp))
         }
         // 2.9.1: the activity card lives inside the assistant message, under the avatar and name, above the reply text.
@@ -881,6 +882,11 @@ fun AiMsg(chatId: String, botId: String?, m0: Msg, isLast: Boolean, onTool: () -
                     }
                 }
             }
+        }
+        if (m0.text.contains("[[CONNECT_FREE_KEY]]") && !m.streaming) Box(Modifier.padding(top = 12.dp, end = 20.dp).clip(RoundedCornerShape(50))
+            .background(p.text).clickable { S.choice["providersFocus"] = "gemini,groq"; S.push(Screen.Page("providers")) }
+            .padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Text("Connect Free Key ->", color = p.onText, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
         }
         ProjectCard26(m)
         if (isLast && !m.streaming) ApkInstallCard()
@@ -1049,7 +1055,7 @@ fun ChatPane(chat: Chat?, placeholder: String, navPad: Dp, dashed: Boolean = fal
              empty: @Composable BoxScope.() -> Unit, header: @Composable () -> Unit) {
     val p = pal
     var plus by remember { mutableStateOf(false) }; var plusMore by remember { mutableStateOf(false) }; var modelSheet by remember { mutableStateOf(false) }
-    var moreSheet by remember { mutableStateOf(false) }; var toolSheet by remember { mutableStateOf(false) }
+    var moreSheet by remember { mutableStateOf(false) }; var toolSheet by remember { mutableStateOf(false) }; var callOpen by remember { mutableStateOf(false) }
     val attHolder = remember { AttHolder() }; val atts = attHolder.list
     // Perf: derived booleans + remembered callbacks, so streaming tokens do not recompose the whole
     // pane (header, composer, wallpaper) through a raw chat.msgs read in this composition.
@@ -1084,7 +1090,7 @@ fun ChatPane(chat: Chat?, placeholder: String, navPad: Dp, dashed: Boolean = fal
         Composer(placeholder, dashed, chat != null && S.streaming[chat.id] == true,
             Modifier.align(Alignment.BottomCenter).imeLift(imeIns, navPad).padding(bottom = navPad + 8.dp).onSizeChanged { composerHs.intValue = it.height },
             onSend = onSend, onStop = onStop,
-            onPlus = onPlus, onModel = onModel, attachments = attHolder, onFocus = onFocus, haze = haze)
+            onPlus = onPlus, onVoice = { callOpen = true }, onModel = onModel, attachments = attHolder, onFocus = onFocus, haze = haze)
         // Scroll-to-bottom: appears once the newest message is out of view; sits above the (lifted) composer.
         val away by remember { derivedStateOf { list.firstVisibleItemIndex > 1 } }
         val sc = rememberCoroutineScope()
@@ -1096,6 +1102,7 @@ fun ChatPane(chat: Chat?, placeholder: String, navPad: Dp, dashed: Boolean = fal
         ReadAloudCard(Modifier.align(Alignment.BottomCenter).imeLift(imeIns, navPad).offset { androidx.compose.ui.unit.IntOffset(0, -(composerHs.intValue + (navPad + 12.dp).roundToPx())) })
         FlyOverlay()
         ToastHost(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 56.dp))
+        if (callOpen) VoiceCall(S.bot(chat?.botId)?.instr ?: "") { callOpen = false }
     }
     if (modelSheet) ModelSheet2 { modelSheet = false }
     if (moreSheet) MoreSheet { moreSheet = false }

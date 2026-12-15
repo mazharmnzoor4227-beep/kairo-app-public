@@ -32,9 +32,9 @@ class ToolDef(val name: String, val desc: String, val schema: JSONObject, val gr
  */
 object ToolFix29 {
     /** The tools that must always work, even if a provider chokes on the full list. */
-    val CORE_TOOLS = setOf("web_search", "web_fetch", "browser_scrape", "open_browser", "linux_shell",
+    val CORE_TOOLS = setOf("list_bots", "delegate_to_bot", "web_search", "web_fetch", "browser_scrape", "open_browser", "linux_shell",
         "sculta_render", "present_3d", "project_write_files", "project_preview", "preview_artifact",
-        "live_link", "present_file", "present_pdf", "present_video", "github_connect_card",
+        "live_link", "present_file", "present_pdf", "present_video", "generate_image", "github_connect_card",
         "github_list_repos", "github_commit_files", "github_create_repo", "github_setup_android_build",
         "github_run_workflow", "github_list_runs", "github_wait_run", "github_run_logs",
         "github_download_apk", "github_check_access", "memory", "load_skill")
@@ -324,6 +324,16 @@ object ToolFix29 {
             m.contains("too many") || m.contains("maximum") && m.contains("tools")
     }
 
+    /** PDF workstream 1: this failure must move to the NEXT tool-capable model
+     *  in the ladder (Groq -> Gemini -> xAI -> OpenRouter), never degrade to a
+     *  plain tool-less reply on the same model while candidates remain. */
+    fun isToolRetryable(message: String?): Boolean {
+        val m = (message ?: "").lowercase()
+        return m.contains("tool_use_failed") || m.contains("http 400") ||
+            m.contains("http 429") || m.contains("rate limit") ||
+            m.contains("resource_exhausted") || looksLikeToolRejection(message)
+    }
+
     /** Server-side hiccup worth one immediate retry on the same model (OpenRouter 502). */
     fun isTransient(message: String?): Boolean {
         val m = (message ?: "").lowercase()
@@ -355,10 +365,13 @@ object ToolFix29 {
         "notion", "github", "gitlab", "vercel", "netlify", "cloudflare", "supabase",
         "database", "data source", "page banao", "page bana", "create a page", "create page",
         "workflow", "deploy", "repo", "repository", "apk", "build", "website", "web site",
-        "app banao", "app bana", "search", "dhundo", "dhoondo", "research", "download", "trending", "trend", "latest", "news", "youtube", "viral", "aaj kal", "abhi kya", "current",
+        "app banao", "app bana", "search karo", "web search", "dhundo", "dhoondo", "research", "download", "trending", "trend", "latest", "news", "youtube", "viral", "aaj kal", "abhi kya", "current",
         "file banao", "pdf", "sheet", "calendar", "email", "issue", "pull request",
-        "connect kar", "connected", "connector", "ab karo", "kar do", "kardo", "bana do",
-        "banado", "create", "update karo", "add karo", "likho", "save karo")
+        "connect kar", "connector",
+        // Workstream 7: an image ask must reach generate_image, never plain chat.
+        "image banao", "image bana", "tasveer banao", "tasveer bana", "photo banao", "logo banao",
+        "banner banao", "poster banao", "thumbnail banao", "wallpaper banao", "generate image",
+        "image generate", "draw karo", "picture banao", "generate_image")
 
     /** Does this message (plus recent context) ask for real tool/connector work?
      *  Used to route Antigravity chats to a tool-capable model automatically. */
@@ -492,8 +505,22 @@ object ToolFix29 {
                 "Couldn't get a reply — no internet connection right now."
             all.contains("can't see images") || all.contains("cannot see images") ->
                 "Couldn't read that image — none of the connected models can see images right now."
-            connectorWork ->
-                "Couldn't finish that — none of the models I tried could run the connector tools. Send it again and I'll retry."
+            connectorWork -> {
+                // Actual underlying error/status, not the old misleading
+                // "could run the connector tools" line (PDF workstream 1).
+                val codes = Regex("\\b(400|401|402|403|404|429|5\\d\\d)\\b")
+                    .findAll(all).map { it.groupValues[1] }.distinct().take(3).toList()
+                val detail = when {
+                    codes.isNotEmpty() -> "HTTP " + codes.joinToString("/")
+                    all.contains("tool_use_failed") -> "tool_use_failed"
+                    all.contains("rejected") -> "tool list rejected"
+                    all.contains("timed out") || all.contains("timeout") -> "timed out"
+                    else -> reasons.lastOrNull()?.take(28) ?: ""
+                }
+                "Couldn't finish that — tool-capable models failed or hit rate limits" +
+                    (if (detail.isBlank()) "" else " (" + detail + ")") +
+                    ". Check your Gemini/Groq/xAI keys or retry."
+            }
             else ->
                 "Couldn't get a reply — the models I tried are unavailable right now. Send it again."
         }

@@ -156,4 +156,34 @@ object AttachText {
         }
         return sb.toString()
     }
+
+    /** Safe on-disk name for a copied attachment: no path separators or shell-hostile chars. */
+    fun safeFileName(name: String): String {
+        val clean = name.substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("[^A-Za-z0-9._() -]"), "_").trim().trim('.')
+        return clean.ifBlank { "attachment" }.take(120)
+    }
+
+    /** mm:ss.s clock for transcript timestamps, e.g. 00:02.4 (hours shown only when present). */
+    fun clock(seconds: Double): String {
+        val total = seconds.coerceAtLeast(0.0)
+        val h = (total / 3600).toInt(); val m = ((total % 3600) / 60).toInt(); val sec = total % 60
+        val ss = String.format(java.util.Locale.US, "%05.1f", sec)
+        return if (h > 0) String.format(java.util.Locale.US, "%d:%02d:%s", h, m, ss)
+        else String.format(java.util.Locale.US, "%02d:%s", m, ss)
+    }
+
+    /** Human duration, e.g. "1m 23s" / "45s" — always stated in attachment summaries. */
+    fun durationLabel(seconds: Long): String = when {
+        seconds < 60 -> seconds.toString() + "s"
+        seconds < 3600 -> (seconds / 60).toString() + "m " + (seconds % 60) + "s"
+        else -> (seconds / 3600).toString() + "h " + ((seconds % 3600) / 60) + "m"
+    }
+
+    /**
+     * A PDF whose extracted text averages under ~40 chars/page is scanned/image-only:
+     * local extraction cannot read it, so it goes to Gemini Files API or page images.
+     */
+    fun looksScanned(text: String, pages: Int): Boolean =
+        pages > 0 && text.trim().length < pages * 40
 }

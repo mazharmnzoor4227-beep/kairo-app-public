@@ -39,6 +39,9 @@ object SkillImport {
         File(d, "SKILL.md").writeText(md)
         files.forEach { (p, b) -> if (!p.equals("SKILL.md", true)) { val f = File(d, p).canonicalFile; if (f.path.startsWith(d.canonicalPath + "/")) { f.parentFile?.mkdirs(); f.writeBytes(b) } } }
         File(d, ".vela.json").writeText(JSONObject().put("source", source).put("enabled", true).toString())
+        // Workstream 8: auto-route to matching bots by name + description.
+        val (front, _) = Skills.front(md)
+        SkillRoute.route(front["name"]?.ifBlank { null } ?: slug(name), front["description"] ?: "")
     }
 
     /** Ensures SKILL.md frontmatter with name and description (Agent Skills convention). */

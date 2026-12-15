@@ -12,21 +12,51 @@ import kotlinx.coroutines.channels.Channel
  * (streamed), and streaming speech (Boson AI Higgs live, then ElevenLabs, then the on-device voices). The speaker can
  * interrupt (barge-in). Events: listening, you, thinking, reply, speaking, error.
  */
-class ClassicCall(private val ctx: Context, private val persona: String, private val onEvent: (String, String) -> Unit) {
+/**
+ * The nine named call voices (same names as Antigravity CLI /voice). On Axion's account route these are
+ * REAL phone-TTS presets, not labels: each picks a different installed TTS voice where the phone has
+ * several for the language, and always applies its own pitch + rate, so every name sounds different.
+ */
+object CallVoices {
+    data class Preset(val name: String, val pitch: Float, val rate: Float, val slot: Int)
+    val all = listOf(
+        Preset("Fola", 1.15f, 1.00f, 0), Preset("Gero", 0.80f, 0.95f, 1), Preset("Lora", 1.30f, 1.02f, 2),
+        Preset("Arlo", 0.90f, 1.05f, 3), Preset("Tari", 1.05f, 0.92f, 4), Preset("Cleo", 1.45f, 1.08f, 5),
+        Preset("Finn", 0.70f, 1.10f, 6), Preset("Neno", 1.00f, 1.15f, 7), Preset("Olin", 0.85f, 0.88f, 8))
+    fun current(): Preset = all.firstOrNull { it.name == S.ch("callVoice", "Fola") } ?: all[0]
+    fun speed(): Float = (S.ch("callSpeed", "1").toFloatOrNull() ?: 1f).coerceIn(0.75f, 2f)
+    /** Applies the selected voice + speed to the phone TTS engine for [locale]. Returns what was used. */
+    fun apply(engine: android.speech.tts.TextToSpeech, locale: java.util.Locale): String {
+        val p = current()
+        val voices = runCatching { engine.voices?.toList() }.getOrNull().orEmpty()
+        val sameLang = voices.filter { it.locale?.language == locale.language }.sortedBy { it.name }
+        val pool = sameLang.ifEmpty { voices.sortedBy { it.name } }
+        val picked = if (pool.isEmpty()) null else pool[p.slot % pool.size]
+        if (picked != null) runCatching { engine.voice = picked }
+        runCatching { engine.setPitch(p.pitch) }
+        runCatching { engine.setSpeechRate((speed() * p.rate).coerceIn(0.5f, 2.5f)) }
+        return p.name + " (phone voice" + (picked?.let { " " + it.name } ?: "") + ", pitch " + p.pitch + ", speed " + speed() + "x)"
+    }
+}
+
+class ClassicCall(private val ctx: Context, private val persona: String, private val forceAntigravity: Boolean = false, private val onEvent: (String, String) -> Unit) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val hist = ArrayList<Pair<String, Any>>()
     @Volatile var muted = false
     private var speech: Speech? = null
     private var barge: BargeIn? = null
 
-    fun start() { scope.launch { runCatching { loop() }.onFailure { if (it !is CancellationException) { CallLog.add("voice route stopped: " + it.message); onEvent("error", it.message ?: "Voice stopped") } } } }
-    fun stop() { scope.cancel(); runCatching { speech?.cancel() }; barge?.stop(); StreamTts.stopAll() }
+    fun start() { StreamTts.forcePhone = true; scope.launch { runCatching { loop() }.onFailure { if (it !is CancellationException) { CallLog.add("voice route stopped: " + it.message); onEvent("error", it.message ?: "Voice stopped") } } } }
+    fun stop() { scope.cancel(); runCatching { speech?.cancel() }; barge?.stop(); StreamTts.stopAll(); StreamTts.forcePhone = false }
 
     // 2.9: speech input chain. The phone recognizer first, then the on-device recognizer, then cloud speech
     // (Groq Whisper, OpenAI, Mistral, Gemini) with our own recorder. Hard recognizer errors switch automatically.
     private var mode = ""
     private var hard = 0
     private fun pickMode(): String = when {
+        forceAntigravity && CallStt.systemOk(ctx) -> "system"
+        forceAntigravity && CallStt.onDeviceOk(ctx) -> "ondevice"
+        forceAntigravity -> "none"
         S.ch("callStt", "Auto") == "Cloud" && CallStt.cloud().isNotEmpty() -> "cloud"
         CallStt.systemOk(ctx) -> "system"
         CallStt.onDeviceOk(ctx) -> "ondevice"
@@ -35,7 +65,7 @@ class ClassicCall(private val ctx: Context, private val persona: String, private
     }
     private fun next(from: String): String = when {
         from == "system" && CallStt.onDeviceOk(ctx) -> "ondevice"
-        from != "cloud" && CallStt.cloud().isNotEmpty() -> "cloud"
+        !forceAntigravity && from != "cloud" && CallStt.cloud().isNotEmpty() -> "cloud"
         else -> "none"
     }
     private fun label(m: String) = when (m) { "system" -> "Phone speech"; "ondevice" -> "On-device speech"; "cloud" -> "Cloud speech (" + (CallStt.cloud().firstOrNull() ?: "") + ")"; else -> "No speech input" }
@@ -80,13 +110,16 @@ class ClassicCall(private val ctx: Context, private val persona: String, private
             misses = 0
             onEvent("you", heard); hist.add("user" to heard)
             onEvent("thinking", "")
-            val cands = Llm.candidates(S.model.takeIf { it.contains(":") }, Brain.general, "voice chat", false, ToolFix29.Route.CHAT).ifEmpty {
-                Llm.connected().map { p -> p + ":" + (Llm.DEFAULTS[p] ?: if (p == "custom") "custom-model" else "") }.filterNot { it.endsWith(":") } }
+            if (forceAntigravity) onEvent("status", "Antigravity is thinking\u2026")
+            // Account route: ONLY agy (Google sign-in, no API key) may answer. Never fall through to a key.
+            val cands = if (forceAntigravity) listOf(Llm.AGY_SEL) else
+                Llm.candidates(S.model.takeIf { it.contains(":") }, Brain.general, "voice chat", false, ToolFix29.Route.CHAT).ifEmpty {
+                    Llm.connected().map { p -> p + ":" + (Llm.DEFAULTS[p] ?: if (p == "custom") "custom-model" else "") }.filterNot { it.endsWith(":") } }
             if (cands.isEmpty()) { CallLog.add("voice route: no chat provider; keys seen: " + CallRoute.seen()); onEvent("error", "nokey"); return }
             val ch = Channel<String>(Channel.UNLIMITED)
             val speak = scope.launch { StreamTts.speak(ctx, ch) }
             val b = BargeIn { StreamTts.stopAll() }; barge = b
-            var reply = ""; var sent = 0; var spokeStarted = false
+            var reply = ""; var sent = 0; var spokeStarted = false; var lastErr = ""
             for (sel in cands) {
                 try {
                     reply = Llm.stream(sel.substringBefore(":"), sel.substringAfter(":"), system(), hist.takeLast(16)) { full ->
@@ -95,11 +128,14 @@ class ClassicCall(private val ctx: Context, private val persona: String, private
                             if (!spokeStarted) { spokeStarted = true; onEvent("speaking", ""); b.start() } }
                     }
                     CallLog.add("voice route reply via " + sel); break
-                } catch (e: CancellationException) { throw e } catch (e: Exception) { CallLog.add("voice route " + sel + " failed: " + e.message); if (sent > 0) break }
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { lastErr = e.message ?: ""; CallLog.add("voice route " + sel + " failed: " + e.message); if (sent > 0) break }
             }
             ch.close(); speak.join(); b.stop(); barge = null
             val said = callText(reply)
-            if (said.isNotBlank()) hist.add("assistant" to said) else onEvent("reply", "Sorry, no model answered. Check your keys in Settings.")
+            if (said.isNotBlank()) { hist.add("assistant" to said); onEvent("status", "") }
+            else if (forceAntigravity && Antigravity.signedIn == false) { CallLog.add("antigravity call: signed out"); onEvent("error", "agylogin"); return }
+            else if (forceAntigravity) { onEvent("reply", "Antigravity did not answer that one. Please say it again."); onEvent("status", lastErr.take(90)) }
+            else onEvent("reply", "Sorry, no model answered. Check your keys in Settings.")
         }
     }
 }
@@ -114,7 +150,10 @@ object CallRoute {
     }
     fun pick(): String {
         val r = when {
+            // Gemini key present: the old Gemini Live route stays first, exactly as before.
             Vault.keys("gemini").isNotEmpty() && S.ch("callRoute", "Auto") != "Voice" -> "gemini"
+            // Antigravity account signed in: account-only call, no API key anywhere in the chain.
+            Antigravity.signedIn == true -> "antigravity"
             Llm.connected().isNotEmpty() -> "classic"
             else -> "none"
         }
@@ -122,6 +161,11 @@ object CallRoute {
         Diag.log(line); CallLog.add(line)
         return r
     }
-    fun canFallback() = Llm.connected().isNotEmpty()
+    fun canFallback() = Antigravity.signedIn == true || Llm.connected().isNotEmpty()
+    fun fallback(): String = when {
+        Antigravity.signedIn == true -> "antigravity"
+        Llm.connected().isNotEmpty() -> "classic"
+        else -> "none"
+    }
     fun voiceName(): String = when { com.mazharansari.lumi.yachiyo.Higgs.usable() -> "Boson AI voice"; com.mazharansari.lumi.yachiyo.Eleven.usable() -> "ElevenLabs voice"; else -> "Phone voice" }
 }

@@ -260,6 +260,8 @@ fun ProvidersPage() {
     val p = pal; val ctx = LocalContext.current; val h = haptic(); val scope = rememberCoroutineScope()
     var key by remember { mutableStateOf("") }; var base by remember { mutableStateOf("") }
     var connecting by remember { mutableStateOf<String?>(null) }; var error by remember { mutableStateOf<String?>(null) }; var open by remember { mutableStateOf<String?>(null) }; var sheet by remember { mutableStateOf<String?>(null) }; var keysFor by remember { mutableStateOf<String?>(null) }
+    // Connect Free Key deep link: Gemini/Groq cards auto-expand on arrival.
+    val focus = remember { S.choice.remove("providersFocus")?.split(",")?.map { it.trim() }?.toSet() ?: emptySet() }
     // Mistral/Cohere/Together keys have no identifying prefix and "sk-" can be OpenAI or DeepSeek:
     // those are never guessed - the user picks the provider, then the key is verified with it.
     var picked by remember { mutableStateOf<String?>(null) }
@@ -380,12 +382,18 @@ fun ProvidersPage() {
                                 Icon(Ic.CheckCircle, "Connected", tint = p.green, modifier = Modifier.size(20.dp))
                             } else Text("Connect", color = p.muted, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         }
-                        if (open == pr.id) Column(Modifier.padding(start = 64.dp, end = 16.dp, bottom = 14.dp)) {
+                        if (open == pr.id || pr.id in focus) Column(Modifier.padding(start = 64.dp, end = 16.dp, bottom = 14.dp)) {
                             if (masked != null) {
                                 Text("Models", color = p.muted, fontSize = 13.sp)
                                 pr.models.forEach { m -> val sel = S.model == pr.id + ":" + m
                                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { h(Fx.H.SELECT); S.model = pr.id + ":" + m; S.save() }.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Text(m, color = p.text, fontSize = 14.sp, modifier = Modifier.weight(1f)); if (sel) Icon(Ic.Check, null, tint = Coral, modifier = Modifier.size(18.dp)) } }
+                                Spacer(8.dp)
+                            }
+                            if (masked == null) {
+                                OutlinedTextField(key, { key = it.trim(); error = null; picked = pr.id }, Modifier.fillMaxWidth(), label = { Text(pr.name + " API key") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), shape = RoundedCornerShape(16.dp), colors = fieldColors())
+                                Spacer(8.dp)
+                                PillButton(if (connecting == pr.id) "Checking key..." else "Connect " + pr.name, icon = Ic.Key) { picked = pr.id; connect() }
                                 Spacer(8.dp)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

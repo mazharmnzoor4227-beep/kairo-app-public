@@ -29,6 +29,7 @@ import com.mazharansari.lumi.yachiyo.Eleven
 import com.mazharansari.lumi.yachiyo.Higgs
 import com.mazharansari.lumi.yachiyo.YachiyoVoice
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -91,13 +92,13 @@ fun VoicePage2(pick: (String, String, List<String>) -> Unit) {
         }
         SectionLabel("Voice engine")
         Group {
-            Box(Modifier.padding(12.dp)) { Segmented(listOf("Auto", "Higgs", "ElevenLabs", "Kokoro", "Phone"), engine) { S.choice["voiceEngine"] = it; S.save() } }
+            Box(Modifier.padding(12.dp)) { Segmented(listOf("Auto", "Gemini", "Higgs", "ElevenLabs", "Kokoro"), engine) { S.choice["voiceEngine"] = it; S.save() } }
             Text(when (engine) {
-                "Higgs" -> "Higgs TTS 3.1 by Boson AI. Falls back to the phone voice if it fails."
-                "ElevenLabs" -> "ElevenLabs. Falls back to the phone voice if it fails."
-                "Phone" -> "The phone's built-in text-to-speech only."
-                "Kokoro" -> "Kokoro, offline on this phone (English). Falls back to the phone voice."
-                else -> "Higgs (live, streams while the reply is written), then ElevenLabs, then Kokoro if downloaded, then the phone voice."
+                "Gemini" -> "Gemini natural voice (Urdu, Hindi, English) with your Gemini key."
+                "Higgs" -> "Higgs TTS 3.1 by Boson AI."
+                "ElevenLabs" -> "ElevenLabs natural voice."
+                "Kokoro" -> "Kokoro, offline on this phone (English)."
+                else -> "Gemini natural voice, then Kokoro if downloaded, then Higgs, then ElevenLabs."
             }, color = p.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
         }
         KokoroSection()
@@ -156,12 +157,26 @@ object Links {
      *  only counts as connected when its flag is on, a token is actually in the vault, and the last
      *  check did not fail — the flag alone never shows "Connected". */
     val state = mutableStateMapOf<String, String>()
-    fun tokenOf(slug: String): String? = Vault.key("tok_" + slug) ?: if (slug == "github") Vault.key("oauth_github") else null
-    /** Authorize-only: the only token-backed connector left is GitHub, and its token comes from
-     *  the broker / device-code authorize flow, never from a pasted key. Every other service
-     *  connects through its one-click MCP authorize (OneClick) or not at all, so a token saved
-     *  by an older version no longer makes a duplicate connector or duplicate agent tools. */
-    fun connected(slug: String): Boolean = slug == "github" && S.flag("conn:" + slug) && tokenOf(slug) != null && state[slug] != "bad"
+    /** Broker OAuth family of a slug. Engine.Broker.family only knows github/google, so the
+     *  full map (workstream 6) lives here and in ConnectorAgent.family. */
+    fun family(slug: String): String? = when {
+        slug == "github" -> "github"
+        slug == "google" || slug == "gmail" || slug.startsWith("google") -> "google"
+        slug in setOf("slack", "figma", "asana", "hubspot", "discord") -> slug
+        else -> null
+    }
+    /** Every slug one family sign-in switches on (Google = Workspace: Gmail/Drive/Calendar). */
+    fun familySlugs(fam: String): List<String> =
+        if (fam == "google") listOf("google", "gmail", "googledrive", "googlecalendar") else listOf(fam)
+    /** Slugs that can be "connected" through the broker / bot-token route. A token saved by an
+     *  older version for any other catalog service still does not resurrect a duplicate. */
+    val brokerSlugs = setOf("github", "google", "gmail", "googledrive", "googlecalendar",
+        "slack", "figma", "asana", "hubspot", "discord", "telegram")
+    /** Pasted/bot token first, then this slug's OAuth token, then the family OAuth token. */
+    fun tokenOf(slug: String): String? = Vault.key("tok_" + slug) ?: Vault.key("oauth_" + slug)
+        ?: family(slug)?.let { Vault.key("oauth_" + it) }
+    fun connected(slug: String): Boolean = slug in brokerSlugs && S.flag("conn:" + slug) &&
+        tokenOf(slug) != null && state[slug] != "bad"
     private fun get(url: String, headers: Map<String, String>, post: String? = null): JSONObject {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 15000; c.readTimeout = 20000
@@ -183,11 +198,50 @@ object Links {
             val scopes = c.getHeaderField("X-OAuth-Scopes")
             if (!scopes.isNullOrBlank() && "workflow" !in scopes.split(",").map { it.trim() }) login + " (no workflow scope, reconnect for APK builds)" else login
         },
+        // Restored broker connectors (workstream 6): each check calls the service's own
+        // identity endpoint, so "Connected" is only ever shown for a token the service accepts.
+        TokenSpec("google", "", "Google Workspace sign-in through the Axion broker.") { t ->
+            val o = get("https://www.googleapis.com/oauth2/v3/userinfo", bearer(t))
+            o.optString("email").ifBlank { o.optString("name") } },
+        TokenSpec("gmail", "", "Gmail through Google Workspace sign-in.") { t ->
+            get("https://gmail.googleapis.com/gmail/v1/users/me/profile", bearer(t)).optString("emailAddress") },
+        TokenSpec("googledrive", "", "Drive through Google Workspace sign-in.") { t ->
+            get("https://www.googleapis.com/drive/v3/about?fields=user", bearer(t))
+                .optJSONObject("user")?.optString("emailAddress").orEmpty() },
+        TokenSpec("googlecalendar", "", "Calendar through Google Workspace sign-in.") { t ->
+            get("https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=1", bearer(t))
+            "" },
+        TokenSpec("slack", "https://api.slack.com/apps", "Slack sign-in through the Axion broker.") { t ->
+            val o = get("https://slack.com/api/auth.test", bearer(t))
+            if (!o.optBoolean("ok")) error("Token rejected (" + o.optString("error", "invalid_auth") + ")")
+            o.optString("team").ifBlank { o.optString("user") } },
+        TokenSpec("figma", "https://www.figma.com/developers/api#access-tokens", "Figma sign-in through the Axion broker.") { t ->
+            // OAuth tokens take Bearer; a personal token takes X-Figma-Token. Try Bearer first.
+            runCatching { get("https://api.figma.com/v1/me", bearer(t)) }
+                .getOrElse { get("https://api.figma.com/v1/me", mapOf("X-Figma-Token" to t)) }
+                .optString("email").ifBlank { "" } },
+        TokenSpec("asana", "https://app.asana.com/0/my-apps", "Asana sign-in through the Axion broker.") { t ->
+            get("https://app.asana.com/api/1.0/users/me", bearer(t))
+                .optJSONObject("data")?.optString("name").orEmpty() },
+        TokenSpec("hubspot", "https://app.hubspot.com/", "HubSpot sign-in through the Axion broker.") { t ->
+            val o = get("https://api.hubapi.com/account-info/v3/details", bearer(t))
+            o.optString("portalId").takeIf { it.isNotBlank() && it != "null" }?.let { "portal " + it } ?: "" },
+        TokenSpec("discord", "https://discord.com/developers/applications", "Discord sign-in through the Axion broker.") { t ->
+            runCatching { get("https://discord.com/api/v10/users/@me", bearer(t)) }
+                .getOrElse { get("https://discord.com/api/v10/users/@me", mapOf("Authorization" to "Bot $t")) }
+                .optString("username") },
+        TokenSpec("telegram", "https://t.me/BotFather", "Bot token from @BotFather; verified with getMe before saving.") { t ->
+            val o = get("https://api.telegram.org/bot" + t + "/getMe", emptyMap())
+            if (!o.optBoolean("ok")) error("Token rejected (getMe failed)")
+            o.optJSONObject("result")?.optString("username")?.let { "@" + it }.orEmpty() },
     ).associateBy { it.slug }
 
     /** Verify with the service first, then save; "Connected" is set only when both succeed. */
     suspend fun connect(slug: String, token: String): Result<String> {
-        if (slug !in specs) return Result.failure(IllegalStateException("This connector is authorize-only in " + Brand.NAME + "."))
+        // Pasted-token route exists only where the service has no user OAuth for this:
+        // Telegram (bot token from BotFather) and GitHub's internal authorize check.
+        if (slug !in setOf("github", "telegram"))
+            return Result.failure(IllegalStateException("This connector is authorize-only in " + Brand.NAME + "."))
         val tok = token.trim()
         val who = withContext(Dispatchers.IO) { runCatching { specs.getValue(slug).check(tok) } }
         return who.mapCatching { name ->
@@ -196,7 +250,18 @@ object Links {
         }
     }
 
-    fun disconnect(slug: String) { Vault.remove("tok_" + slug); Broker.family(slug)?.let { Vault.remove("oauth_" + it) }; S.flags["conn:" + slug] = false; S.choice.remove("connName:" + slug); state.remove(slug); S.save() }
+    fun disconnect(slug: String) {
+        Vault.remove("tok_" + slug)
+        val fam = family(slug)
+        if (fam != null) {
+            Vault.remove("oauth_" + fam)
+            familySlugs(fam).forEach { sl ->
+                Vault.remove("tok_" + sl); S.flags["conn:" + sl] = false
+                S.choice.remove("connName:" + sl); state.remove(sl)
+            }
+        }
+        S.flags["conn:" + slug] = false; S.choice.remove("connName:" + slug); state.remove(slug); S.save()
+    }
 
     /** Re-check one saved token against its service. Only a definite rejection (401, invalid_auth,
      *  disabled token) marks it "bad"; network trouble leaves the previous state alone, so a phone
@@ -214,11 +279,53 @@ object Links {
                 if (definite) state[slug] = "bad" }
     }
 
-    /** Re-check the GitHub authorize connection (called when the Connectors page opens). */
-    suspend fun verifyAll() { if (S.flag("conn:github")) verify("github") }
+    /** Re-check every broker/bot-token connection (called when the Connectors page opens). */
+    suspend fun verifyAll() { brokerSlugs.filter { S.flag("conn:" + it) }.forEach { verify(it) } }
 
-    suspend fun brokerReady(fam: String): Boolean = withContext(Dispatchers.IO) {
-        runCatching { val a = get(Broker.URL_BASE + "/", emptyMap()).getJSONArray("providers"); (0 until a.length()).any { a.getJSONObject(it).getString("id") == fam && a.getJSONObject(it).getBoolean("configured") } }.getOrDefault(false)
+    /** Broker provider -> configured (OAuth app secrets present on the worker). Empty = unknown. */
+    suspend fun brokerConfigured(): Map<String, Boolean> = withContext(Dispatchers.IO) {
+        runCatching {
+            val a = get(Broker.URL_BASE + "/", emptyMap()).getJSONArray("providers")
+            (0 until a.length()).associate { val o = a.getJSONObject(it); o.getString("id") to o.optBoolean("configured") }
+        }.getOrDefault(emptyMap())
+    }
+
+    suspend fun brokerReady(fam: String): Boolean = brokerConfigured()[fam] == true
+
+    /**
+     * One-tap broker OAuth for google/slack/figma/asana/hubspot/discord (GitHub keeps its
+     * proven Broker.toggle route). Opens the broker start page, polls the session, saves the
+     * token as oauth_<family>, switches the whole family on and verifies against the service.
+     * Callers must check brokerReady first: without broker secrets this would be a dead button.
+     */
+    fun brokerConnect(ctx: android.content.Context, slug: String, name: String) {
+        val fam = family(slug) ?: return
+        val chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        val rnd = java.security.SecureRandom()
+        val sess = (1..32).map { chars[rnd.nextInt(chars.length)] }.joinToString("")
+        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Broker.URL_BASE + "/oauth/" + fam + "/start?s=" + sess))) }
+            .onFailure { Toasts.show("Could not open the browser for " + name + " sign-in."); return }
+        Llm.bg.launch {
+            var done = false
+            for (i in 0 until 90) {
+                delay(2000)
+                val o = withContext(Dispatchers.IO) {
+                    runCatching { get(Broker.URL_BASE + "/oauth/session/" + sess, emptyMap()) }.getOrNull() }
+                if (o?.optString("status") == "done") {
+                    val tok = o.optString("access_token")
+                    if (tok.isBlank()) { Toasts.show("Sign-in finished but no token arrived. Tap Connect to try again."); done = true; break }
+                    Vault.put("oauth_" + fam, tok)
+                    familySlugs(fam).forEach { S.flags["conn:" + it] = true }
+                    S.save()
+                    familySlugs(fam).forEach { verify(it) }
+                    Toasts.show(name + " connected"); done = true; break
+                }
+                if (o?.optString("status") in listOf("error", "failed")) {
+                    Toasts.show("Sign-in failed. Tap Connect to try again."); done = true; break
+                }
+            }
+            if (!done) Toasts.show("Connection timed out. Tap Connect to try again.")
+        }
     }
 
     /** Live data + routing for chat. GitHub/APK messages get the exact flow: not connected -> show the
@@ -234,7 +341,10 @@ object Links {
         // may have moved connector work off Antigravity (or build work onto it).
         val agy = prov == Llm.AGY
         val ghTopic = listOf("github", "repo", "apk", "actions", "workflow", "build the app", "build my app", "android app bana", "app bana").any { t.contains(it) }
-        if (agy && (ghTopic || OneClick.list.any { OneClick.connected(it) && (t.contains(it.slug) || t.contains(it.name.lowercase())) })) {
+        val brokerNames = listOf("google" to "Google", "gmail" to "Gmail", "slack" to "Slack", "figma" to "Figma",
+            "asana" to "Asana", "hubspot" to "HubSpot", "discord" to "Discord", "telegram" to "Telegram")
+        if (agy && (ghTopic || OneClick.list.any { OneClick.connected(it) && (t.contains(it.slug) || t.contains(it.name.lowercase())) } ||
+                brokerNames.any { (sl, nm) -> connected(sl) && (t.contains(sl) || t.contains(nm.lowercase())) })) {
             // agy -p is a plain chat route: Axion's connector/GitHub tools cannot run through
             // it. Say exactly that and point at a model that can, instead of letting the model
             // invent "tools are not exposed in my toolset".
@@ -249,8 +359,11 @@ object Links {
         }
         // EVERY connected connector, on EVERY message — not only when the user names it.
         // "Workflow banao" right after connecting Notion must still route to Notion's tools.
+        // The old !agy guard silently dropped this whole list on the Antigravity route, so the
+        // model acted as if connected tools did not exist; the list now always goes in, and the
+        // route-limit note above (agy only) says honestly that tools cannot run on that route.
         val connected = OneClick.list.filter { OneClick.connected(it) }
-        if (connected.isNotEmpty() && !agy) {
+        if (connected.isNotEmpty()) {
             sb.append("Connected connectors you can use right now (already authorized; their tools are in your function list):\n")
             connected.forEach { o ->
                 val srv = OneClick.server(o)!!
@@ -260,6 +373,24 @@ object Links {
                     ". For " + o.name + " work, call these tools and do it for real (search/fetch first for existing ids; writes ask approval). Put the real Result link from the tool result in your final reply so its card shows. Never say " + o.name + " tools are not exposed or unavailable.\n")
             }
         }
+        // Broker REST connectors (Google Workspace, Slack, Figma, Asana, HubSpot, Discord,
+        // Telegram bot): real *_read / *_write tools from ConnectorAgent when connected.
+        val brokerOn = brokerNames.filter { connected(it.first) }
+        if (brokerOn.isNotEmpty()) {
+            sb.append("Connected connectors you can use right now (already authorized; their tools are in your function list):\n")
+            brokerOn.forEach { (sl, nm) ->
+                val tools = if (sl == "google") "gmail_read, gmail_write, googledrive_read, googledrive_write, googlecalendar_read, googlecalendar_write"
+                    else sl + "_read, " + sl + "_write"
+                sb.append("- " + nm + ": " + tools + ". For " + nm + " work, call these tools and do it for real " +
+                    "(search/fetch first for existing ids; writes ask approval). Never say " + nm +
+                    " tools are not exposed or unavailable, and never say it is disconnected.\n")
+            }
+        }
+        brokerNames.filter { (sl, nm) -> sl != "google" && (t.contains(sl) || t.contains(nm.lowercase())) &&
+            !connected(sl) && !(sl == "gmail" && connected("google")) }.forEach { (_, nm) ->
+            sb.append(nm + " is NOT connected. Tell the user in one short line to open Settings > Connectors > " + nm +
+                " > Connect and authorize there, then stop and wait. Do not claim you did " + nm + " work.\n")
+        }
         // Named but NOT connected: honest connect-first routing, never a substitute.
         OneClick.list.filter { (t.contains(it.slug) || t.contains(it.name.lowercase())) && !OneClick.connected(it) }.forEach { o ->
             sb.append(o.name + " is NOT connected. Tell the user in one short line to open Settings > Connectors > " + o.name + " > Connect, log in or sign up on " + o.name + "'s own page and authorize, then stop and wait. Do not claim you deployed or changed anything on " + o.name + ", do not say a skill URL is unavailable, and do not create a substitute live link and call it a " + o.name + " deploy.\n")
@@ -268,25 +399,24 @@ object Links {
     }
 }
 
-/** Why a former token connector has no Connect button: it cannot be authorized by Axion yet. */
-val authorizeUnavailable = listOf(
-    Triple("asana", "Asana", "Its MCP needs a pre-registered Asana app; no automatic sign-in registration."),
-    Triple("figma", "Figma", "Its MCP only allows clients in Figma's own catalog."),
-    Triple("slack", "Slack", "Its MCP needs a registered Slack app; no automatic sign-in registration."),
-    Triple("hubspot", "HubSpot", "Its MCP needs a HubSpot connector app; no automatic sign-in registration."),
-    Triple("discord", "Discord", "No official Discord user authorize MCP; bots only."),
-    Triple("telegram", "Telegram", "No official Telegram user authorize MCP; bots only."),
-)
+/** Restored 2026-12-15 (workstream 6): Google/Slack/Figma/Asana/HubSpot/Discord connect through
+ *  the Axion broker OAuth, Telegram through a BotFather bot token. Nothing is left on the
+ *  "cannot be authorized" list; a broker provider without OAuth-app secrets on the worker shows
+ *  "not set up on broker yet" instead of a Connect button that cannot work. */
+val authorizeUnavailable = emptyList<Triple<String, String, String>>()
 
 /**
- * Connect sheet, authorize-only. One-click MCP services open the service's own login / sign-up
- * and authorize page; GitHub uses the broker or device-code authorize. There is no token field.
+ * Connect sheet: one-click MCP services open the service's own login / sign-up and authorize
+ * page; broker services (GitHub, Google, Slack, Figma, Asana, HubSpot, Discord) open the
+ * service authorize page through the Axion broker; Telegram takes a BotFather bot token
+ * (its only route — no user OAuth). A broker provider whose OAuth app is not configured on
+ * the worker says so honestly and shows no Connect button.
  */
 @Composable
 fun ConnectSheet(slug: String, name: String, onDismiss: () -> Unit) {
     val p = pal; val ctx = LocalContext.current
     val oc = OneClick.list.firstOrNull { it.slug == slug }
-    val fam: String? = Broker.family(slug)
+    val fam: String? = Links.family(slug)
     var broker by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(fam) { if (fam != null) broker = Links.brokerReady(fam) }
     Sheet(onDismiss) {
@@ -303,21 +433,64 @@ fun ConnectSheet(slug: String, name: String, onDismiss: () -> Unit) {
                     if (!on) PillButton("Authorize " + name, icon = Ic.OpenInNew) { onDismiss(); OneClick.connect(oc) }
                     if (srv != null) PillButton("Disconnect", icon = Ic.LinkOff, solid = false) { OneClick.disconnect(oc); onDismiss() }
                 }
-            } else if (fam != null) {
-                // App already registered on the broker: one Connect/Authorize only.
-                // No device code, Client ID, Register or Disconnect while not connected.
-                val on = slug == "github" && Links.connected("github")
-                Text(if (on) name + " is connected" + (S.choice["connName:" + slug]?.let { " as $it" } ?: "") + "."
-                     else "Tap Connect and " + name + "'s authorize page opens. Approve there and you return here connected.",
+            } else if (slug == "telegram") {
+                val on = Links.connected("telegram")
+                var token by remember { mutableStateOf("") }
+                var busy by remember { mutableStateOf(false) }
+                var error by remember { mutableStateOf<String?>(null) }
+                val scope = rememberCoroutineScope()
+                Text(if (on) "Telegram bot is connected" + (S.choice["connName:telegram"]?.let { " as $it" } ?: "") +
+                        ". The agent can read bot updates and send messages as your bot; sending asks you first."
+                     else "Telegram has no user sign-in for apps, so Axion connects as your own bot: open @BotFather in Telegram, " +
+                        "send /newbot, and paste the bot token here. It is verified with Telegram (getMe) before saving.",
                     color = p.muted, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(vertical = 8.dp))
+                if (on) {
+                    PillButton("Disconnect Telegram", icon = Ic.LinkOff, solid = false, modifier = Modifier.padding(vertical = 10.dp)) {
+                        Links.disconnect("telegram"); Toasts.show("Telegram disconnected"); onDismiss() }
+                } else {
+                    OutlinedTextField(token, { token = it.trim() }, Modifier.padding(top = 4.dp).fillMaxWidth(),
+                        placeholder = { Text("Bot token from @BotFather") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                        shape = RoundedCornerShape(14.dp), colors = fieldColors())
+                    error?.let { Text(it, color = p.danger, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 6.dp)) }
+                    Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PillButton(if (busy) "Verifying…" else "Connect bot", icon = Ic.Check) {
+                            if (!busy && token.length > 20) {
+                                busy = true; error = null
+                                scope.launch {
+                                    Links.connect("telegram", token)
+                                        .onSuccess { Toasts.show("Telegram connected as $it"); onDismiss() }
+                                        .onFailure { error = "Telegram rejected this token. Copy the full token from @BotFather and try again." }
+                                    busy = false
+                                }
+                            } else if (!busy) error = "Paste the full bot token from @BotFather first."
+                        }
+                        PillButton("Open BotFather", icon = Ic.OpenInNew, solid = false) {
+                            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/BotFather"))) } }
+                    }
+                }
+            } else if (fam != null) {
+                val on = Links.connected(slug)
+                Text(when {
+                    on -> name + " is connected" + (S.choice["connName:" + slug]?.let { " as $it" } ?: "") +
+                        ". The agent can use it in chat and bots; writes ask you first."
+                    slug == "google" -> "Tap Connect and Google's authorize page opens. Approve there and Gmail, Drive and Calendar work in chat and bots."
+                    slug == "discord" -> "Tap Connect and Discord's authorize page opens. User sign-in shows your account and servers; reading or sending channel messages needs a bot, which Discord does not issue through sign-in."
+                    else -> "Tap Connect and " + name + "'s authorize page opens. Approve there and you return here connected."
+                }, color = p.muted, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(vertical = 8.dp))
                 when {
-                    on -> PillButton("Disconnect " + name, icon = Ic.LinkOff, solid = false, modifier = Modifier.padding(vertical = 10.dp)) { Links.disconnect(slug); Toasts.show(name + " disconnected"); onDismiss() }
-                    broker == null -> Text("Checking…", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
+                    on -> PillButton("Disconnect " + name, icon = Ic.LinkOff, solid = false, modifier = Modifier.padding(vertical = 10.dp)) {
+                        Links.disconnect(slug); Toasts.show(name + " disconnected"); onDismiss() }
+                    broker == null -> Text("Checking broker setup…", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
                     broker == true -> PillButton("Connect " + name, icon = Ic.OpenInNew, modifier = Modifier.padding(vertical = 10.dp)) {
                         // Stale flag with no live token must not turn Connect into a silent disconnect.
                         if (S.flag("conn:" + slug)) { S.flags["conn:" + slug] = false; S.save() }
-                        onDismiss(); Broker.toggle(ctx, slug, name, "") }
-                    else -> Text("Connect is not available right now. Try again in a moment.", color = p.muted, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(vertical = 8.dp))
+                        onDismiss()
+                        if (fam == "github") Broker.toggle(ctx, slug, name, "") else Links.brokerConnect(ctx, slug, name) }
+                    else -> Text(name + " is not set up on the Axion broker yet — its OAuth app secrets are not on the broker, " +
+                        "so a Connect button here would not work. It will connect from this same screen once the broker is configured.",
+                        color = p.muted, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(vertical = 8.dp))
                 }
             } else {
                 val why = authorizeUnavailable.firstOrNull { it.first == slug }?.third
@@ -338,7 +511,21 @@ fun ConnectSheet(slug: String, name: String, onDismiss: () -> Unit) {
 @Composable
 fun ConnectorsPageAuthorize() {
     val p = pal; val ctx = LocalContext.current; var q by remember { mutableStateOf("") }
+    // Broker OAuth setup per provider (null = still checking). A provider without OAuth-app
+    // secrets on the worker shows "Not set up on broker yet", never a dead Connect button.
+    var brokerCfg by remember { mutableStateOf<Map<String, Boolean>?>(null) }
+    // Restored broker/token services (workstream 6): slug, name, description, section.
+    val brokerSvc = listOf(
+        listOf("google", "Google Workspace", "Gmail, Drive and Calendar", "Productivity"),
+        listOf("slack", "Slack", "Channels and messages", "Communication"),
+        listOf("figma", "Figma", "Design files and comments", "Developer"),
+        listOf("asana", "Asana", "Tasks and projects", "Productivity"),
+        listOf("hubspot", "HubSpot", "CRM contacts, companies and deals", "Productivity"),
+        listOf("discord", "Discord", "Your account and servers", "Communication"),
+        listOf("telegram", "Telegram", "Your own bot (BotFather token)", "Communication"),
+    )
     LaunchedEffect(Unit) {
+        brokerCfg = Links.brokerConfigured()
         Links.verifyAll()
         // Parallel re-check: sequential connects made the page crawl.
         OneClick.list.mapNotNull { OneClick.server(it) }.filter { McpOAuth.signedIn(it.id) }
@@ -359,10 +546,13 @@ fun ConnectorsPageAuthorize() {
             "notion" -> "Productivity"
             "huggingface", "context7" -> "AI and docs"
             else -> "Developer" } }
-        listOf(true to "Connected", false to "Developer", false to "Productivity", false to "AI and docs").forEach { (wantOn, label) ->
+        listOf(true to "Connected", false to "Developer", false to "Productivity", false to "Communication", false to "AI and docs").forEach { (wantOn, label) ->
             val rows = oc.filter { OneClick.connected(it) == wantOn && (wantOn || catOf(it.slug) == label) }
             val ghHere = showGh && Links.connected("github") == wantOn && (wantOn || label == "Developer")
-            if (rows.isNotEmpty() || ghHere) {
+            val bRows = brokerSvc.filter { (slug, name, _, cat) ->
+                Links.connected(slug) == wantOn && (wantOn || cat == label) &&
+                    (q.isBlank() || name.contains(q, true) || slug.contains(q, true)) }
+            if (rows.isNotEmpty() || ghHere || bRows.isNotEmpty()) {
                 SectionLabel(label)
                 Group {
                     var first = true
@@ -394,6 +584,37 @@ fun ConnectorsPageAuthorize() {
                             Text(when { on -> "Ready"; OneClick.installing == c.slug -> "Installing…"; OneClick.needsReconnect(c) -> "Reconnect"; else -> "Install" }, color = if (on) p.green else p.onText, fontSize = 14.sp, fontWeight = FontWeight.Medium,
                                 modifier = Modifier.clip(RoundedCornerShape(50)).then(if (on) Modifier.border(1.dp, p.line, RoundedCornerShape(50)) else Modifier.background(p.text))
                                     .clickable { if (on) S.push(Screen.Page("connector:" + c.slug)) else if (OneClick.installing != c.slug) OneClick.connect(c) }.padding(horizontal = 14.dp, vertical = 7.dp))
+                        }
+                    }
+                    bRows.forEach { (slug, name, desc, _) ->
+                        if (!first) HorizontalDivider(Modifier.padding(start = 64.dp), 0.6.dp, p.line)
+                        first = false
+                        val on = Links.connected(slug)
+                        val configured = if (slug == "telegram") true else brokerCfg?.get(slug)
+                        Row(Modifier.fillMaxWidth().clickable { Links.sheet = slug }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            LogoTile(slug, name, 42.dp)
+                            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                                Text(name, color = p.text, fontSize = 16.sp)
+                                Text(when {
+                                    on -> "Connected" + (S.choice["connName:" + slug]?.let { " as $it" } ?: "")
+                                    configured == null -> "Checking broker setup…"
+                                    configured == false -> "Not set up on broker yet"
+                                    else -> desc
+                                }, color = if (on) p.green else p.muted, fontSize = 13.sp, maxLines = 1)
+                            }
+                            Text(when { on -> "Ready"; configured == null -> "Checking…"; configured == false -> "Not set up"; else -> "Connect" },
+                                color = if (on) p.green else if (configured == true) p.onText else p.muted,
+                                fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                                modifier = Modifier.clip(RoundedCornerShape(50)).then(
+                                    if (on || configured != true) Modifier.border(1.dp, p.line, RoundedCornerShape(50))
+                                    else Modifier.background(p.text))
+                                    .clickable {
+                                        when {
+                                            on || slug == "telegram" || configured != true -> Links.sheet = slug
+                                            else -> { if (S.flag("conn:" + slug)) { S.flags["conn:" + slug] = false; S.save() }
+                                                Links.brokerConnect(ctx, slug, name) }
+                                        }
+                                    }.padding(horizontal = 14.dp, vertical = 7.dp))
                         }
                     }
                 }
@@ -450,7 +671,9 @@ fun ConnectorsPageAuthorize() {
         if (oc.isEmpty() && !showGh) Text("No connectors match \"" + q + "\"", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(24.dp))
         Spacer(Modifier.height(24.dp))
     }
-    Links.sheet?.let { sl -> ConnectSheet(sl, if (sl == "github") "GitHub" else OneClick.list.firstOrNull { it.slug == sl }?.name ?: sl) { Links.sheet = null } }
+    Links.sheet?.let { sl -> ConnectSheet(sl, if (sl == "github") "GitHub"
+        else OneClick.list.firstOrNull { it.slug == sl }?.name
+        ?: brokerSvc.firstOrNull { it[0] == sl }?.get(1) ?: sl) { Links.sheet = null } }
 }
 
 /** Model sheet body: a calm empty state, the live free-model list, and Effort only where the model supports reasoning effort. */

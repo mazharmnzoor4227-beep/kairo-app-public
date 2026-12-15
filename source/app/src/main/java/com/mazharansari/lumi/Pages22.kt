@@ -114,7 +114,12 @@ fun SkillsPage() {
         if (Skills.list.isEmpty()) Text("No skills yet. Try https://github.com/anthropics/skills", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 24.dp))
         else Group { Skills.list.forEachIndexed { i, s -> if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp), 0.6.dp, p.line)
             Row(Modifier.fillMaxWidth().clickable { view = s }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text(s.name, color = p.text, fontSize = 15.sp, fontWeight = FontWeight.Medium); Text(s.desc, color = p.muted, fontSize = 12.sp, maxLines = 2, lineHeight = 16.sp) }
+                Column(Modifier.weight(1f)) { Text(s.name, color = p.text, fontSize = 15.sp, fontWeight = FontWeight.Medium); Text(s.desc, color = p.muted, fontSize = 12.sp, maxLines = 2, lineHeight = 16.sp)
+                    // Workstream 8: which bots this skill auto-routed to (tap the row to change).
+                    val assigned = SkillRoute.assignedBots(s.name)
+                    if (assigned.isNotEmpty()) Row(Modifier.padding(top = 5.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        assigned.forEach { b -> Text(b.name, color = Coral, fontSize = 11.sp, modifier = Modifier.clip(RoundedCornerShape(50)).background(p.card2).padding(horizontal = 8.dp, vertical = 3.dp)) }
+                    } }
                 Switch(s.enabled, { Skills.setEnabled(s, it) }, colors = SwitchDefaults.colors(checkedTrackColor = Coral))
             } } }
         Spacer(Modifier.height(24.dp))
@@ -123,6 +128,18 @@ fun SkillsPage() {
         SheetHeader(s.name, { view = null })
         Column(Modifier.padding(horizontal = 20.dp)) {
             Text(s.source.ifBlank { "custom" }, color = p.muted, fontSize = 12.sp)
+            // Workstream 8: auto-routed bot assignments, tappable to toggle.
+            if (S.bots.isNotEmpty()) {
+                Text("Bots using this skill", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    S.bots.forEach { b ->
+                        val on = S.choice["bot.skills:" + b.id]?.split(",")?.contains(s.name) == true
+                        Text(b.name, color = if (on) Color.White else p.text, fontSize = 13.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Coral else p.card2)
+                                .clickable { SkillRoute.setAssigned(b.id, s.name, !on) }.padding(horizontal = 12.dp, vertical = 7.dp))
+                    }
+                }
+            }
             Text(runCatching { File(s.dir, "SKILL.md").readText() }.getOrDefault("").take(6000), color = p.text, fontSize = 12.sp, fontFamily = FontFamily.Monospace, lineHeight = 16.sp, modifier = Modifier.padding(vertical = 10.dp).heightIn(max = 380.dp).verticalScrollSafe())
             skillTest[s.name]?.let { r -> Text(r, color = if (r.startsWith("Pass")) p.green else p.danger, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(bottom = 6.dp)) }
             Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

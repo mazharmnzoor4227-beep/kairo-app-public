@@ -356,14 +356,20 @@ object Skills {
         val n = name.lowercase().replace(Regex("[^a-z0-9-]+"), "-").trim('-').ifBlank { "skill" }
         val d = File(root, n); d.deleteRecursively(); d.mkdirs()
         files.forEach { (p, c) -> val f = File(d, p).canonicalFile; if (f.path.startsWith(d.canonicalPath + "/")) { f.parentFile?.mkdirs(); f.writeText(c) } }
-        File(d, ".vela.json").writeText(JSONObject().put("source", source).put("enabled", true).toString()); return n
+        File(d, ".vela.json").writeText(JSONObject().put("source", source).put("enabled", true).toString())
+        // Workstream 8: auto-route to matching bots by name + description.
+        files["SKILL.md"]?.let { val (f, _) = front(it); SkillRoute.route(f["name"]?.ifBlank { null } ?: n, f["description"] ?: "") }
+        return n
     }
 
     private fun writeBytes(name: String, files: Map<String, ByteArray>, source: String): String {
         val n = name.lowercase().replace(Regex("[^a-z0-9-]+"), "-").trim('-').ifBlank { "skill" }
         val d = File(root, n); d.deleteRecursively(); d.mkdirs()
         files.forEach { (pp, c) -> val f = File(d, pp).canonicalFile; if (f.path.startsWith(d.canonicalPath + "/")) { f.parentFile?.mkdirs(); f.writeBytes(c) } }
-        File(d, ".vela.json").writeText(JSONObject().put("source", source).put("enabled", true).toString()); return n
+        File(d, ".vela.json").writeText(JSONObject().put("source", source).put("enabled", true).toString())
+        // Workstream 8: auto-route to matching bots by name + description.
+        files["SKILL.md"]?.let { val (f, _) = front(it.toString(Charsets.UTF_8)); SkillRoute.route(f["name"]?.ifBlank { null } ?: n, f["description"] ?: "") }
+        return n
     }
 
     /** Installs from a GitHub repo, folder (tree URL), blob/raw SKILL.md URL, or any raw SKILL.md URL, logging every step. */

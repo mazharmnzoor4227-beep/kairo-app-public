@@ -42,7 +42,7 @@ object Sse {
         while (oi < order.size) {
             val i = order[oi]
             val cc = Llm.conn(url, keys[i], if (p == "ollama" && keys[i].startsWith("http")) "ollama" else p, body.toString())
-            cc.readTimeout = 35000 // headers/first token budget; free models queue, 20s killed working routes
+            cc.readTimeout = if (body.has("tools")) 12000 else 10000 // PDF fast-fail: chat 10s, tool/heavy 12s first token
             val code = try { cc.responseCode } catch (e: java.net.SocketTimeoutException) {
                 error("Provider timed out waiting for the first token") }
             if (code in 200..299) { Llm.keyIdx[p] = i + 1; c = cc; break }
@@ -80,7 +80,7 @@ object Sse {
             c.inputStream.bufferedReader().use { rd ->
                 var gotData = false
                 while (currentCoroutineContext().isActive) {
-                    c.readTimeout = if (gotData) 60000 else 35000
+                    c.readTimeout = if (gotData) 60000 else if (body.has("tools")) 12000 else 10000
                     val line = try { rd.readLine() } catch (e: java.net.SocketTimeoutException) {
                         if (!gotData) error("Provider timed out waiting for the first token") else throw e } ?: break
                     if (line.startsWith("data:")) gotData = true

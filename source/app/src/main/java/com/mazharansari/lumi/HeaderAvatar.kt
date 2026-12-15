@@ -103,7 +103,7 @@ fun CustomHeaderImage(size: Dp, working: Boolean) {
         if (HeaderAv.cachedImage() == null) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { HeaderAv.image(ctx) }
     }
     val bmp = bmpState.value
-    if (bmp == null) { FluffyAvatar(MAIN_BOT, size, working); return }
+    if (bmp == null) { VisiAvatar(S.choice["header.visiFigure"] ?: "visitor", S.choice["header.visiMood"] ?: "warm", S.choice["header.visiForm"] ?: "figure", if (working) "think" else "idle", size); return }
     val img = remember(bmp) { bmp.asImageBitmap() }
     // Heat fix: shared 30 fps AvatarClock (was its own full-refresh frame loop), paused off-screen /
     // when the app is not resumed; small idle header sizes stay still like list rows.
@@ -132,8 +132,10 @@ fun CustomHeaderImage(size: Dp, working: Boolean) {
 @Composable
 fun HeaderAvatarView(working: Boolean, previewSize: Dp? = null) {
     val sz = previewSize ?: HeaderAv.size.dp
-    val idx = HeaderAv.botIndex()
-    if (idx == null) CustomHeaderImage(sz, working) else BotAvatar(idx, sz, if (working) BotState.WORKING else BotState.DEFAULT, mouth = true)
+    VisiAvatar(S.choice["header.visiFigure"]?.takeIf { it in VISI_FIGURES } ?: "visitor",
+        S.choice["header.visiMood"]?.takeIf { it in VISI_FEELINGS } ?: "warm",
+        if (S.choice["header.visiForm"] == "ball") "ball" else "figure",
+        if (working) "think" else "idle", sz)
 }
 
 /** Header avatar with long-press then pinch to resize (32-96dp), persisted. */
@@ -162,9 +164,9 @@ fun HeaderAvatarInteractive() {
                 }
             }
         }, contentAlignment = Alignment.Center) {
-        // Mazhar 2026-12-15: home header shows the AI Orb (thinking pose while
-        // working), not a bot avatar. Avatars belong to the Bots section only.
-        AiOrbFace(if (busy) OrbPose.THINKING else OrbPose.IDLE, 56.dp)
+        // Mazhar 2026-12-15 (visi PDF): Home header shows the visi avatar,
+        // thinking while working.
+        HeaderAvatarView(busy, 62.dp)
         if (HeaderAv.resizing) Box(Modifier.matchParentSize().border(1.5.dp, Coral, CircleShape))
         if (HeaderAv.resizing) Text(HeaderAv.size.roundToInt().toString() + " dp", color = Color.White, fontSize = 11.sp,
             modifier = Modifier.align(Alignment.BottomCenter).offset(y = 14.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 8.dp, vertical = 2.dp))
@@ -199,40 +201,15 @@ fun HeaderAvatarSettings() {
             colors = SliderDefaults.colors(thumbColor = Coral, activeTrackColor = Coral, inactiveTrackColor = p.card2))
     }
     Spacer(Modifier.height(12.dp))
-    Text("Animated bots", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
-    Row(Modifier.padding(horizontal = 20.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        BotShapes.all.forEachIndexed { i, b ->
-            val sel = HeaderAv.choice == "shape:" + i
-            Column(Modifier.width(68.dp).clip(RoundedCornerShape(16.dp)).background(p.card).border(if (sel) 2.dp else 0.6.dp, if (sel) Coral else p.line, RoundedCornerShape(16.dp))
-                .clickable { HeaderAv.pick("shape:" + i) }.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                BotAvatar(i, 44.dp, animate = false)   // heat fix: picker rows are static; only the preview above animates
-                Text(b.label, color = p.text, fontSize = 11.sp, maxLines = 1)
-            }
-        }
-    }
-    if (S.bots.isNotEmpty()) {
-        Spacer(Modifier.height(12.dp))
-        Text("Your bots", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
-        Row(Modifier.padding(horizontal = 20.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            S.bots.forEach { b ->
-                val sel = HeaderAv.choice == "bot:" + b.id
-                Column(Modifier.width(68.dp).clip(RoundedCornerShape(16.dp)).background(p.card).border(if (sel) 2.dp else 0.6.dp, if (sel) Coral else p.line, RoundedCornerShape(16.dp))
-                    .clickable { HeaderAv.pick("bot:" + b.id) }.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    BotAvatar(b.avatar, 44.dp, animate = false)   // heat fix: picker rows are static
-                    Text(b.name, color = p.text, fontSize = 11.sp, maxLines = 1)
-                }
-            }
-        }
-    }
-    Spacer(Modifier.height(12.dp))
-    Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        PillButton(if (HeaderAv.choice == "image") "Change photo" else "Photo from gallery", icon = Ic.Image, solid = HeaderAv.choice == "image") {
-            pickImg.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-        if (HeaderAv.choice != "shape:" + MAIN_BOT || HeaderAv.size != HeaderAv.DEF) PillButton("Reset", solid = false) {
-            HeaderAv.pick("shape:" + MAIN_BOT); HeaderAv.resize(HeaderAv.DEF); S.save() }
+    Column(Modifier.padding(horizontal = 20.dp)) {
+        var fig by remember { mutableStateOf(S.choice["header.visiFigure"]?.takeIf { it in VISI_FIGURES } ?: "visitor") }
+        var mood by remember { mutableStateOf(S.choice["header.visiMood"]?.takeIf { it in VISI_FEELINGS } ?: "warm") }
+        var form by remember { mutableStateOf(if (S.choice["header.visiForm"] == "ball") "ball" else "figure") }
+        VisiChoiceChips("Visi character", VISI_FIGURES, fig) { fig = it; S.choice["header.visiFigure"] = it; S.save() }
+        VisiChoiceChips("Resting mood", VISI_FEELINGS, mood) { mood = it; S.choice["header.visiMood"] = it; S.save() }
+        VisiChoiceChips("Form", listOf("figure", "ball"), form) { form = it; S.choice["header.visiForm"] = it; S.save() }
     }
 }
-
 @Composable
 private fun Label2(t: String, v: String) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {

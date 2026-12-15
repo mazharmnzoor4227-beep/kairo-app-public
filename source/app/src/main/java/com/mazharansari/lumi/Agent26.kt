@@ -283,9 +283,9 @@ object AgentTools26 {
         ToolDef("web_search", "Search the web for current information, trending topics or documentation. Returns numbered results with title, URL and snippet. Use this whenever the user asks about anything current or asks you to research - you can browse, never refuse research.",
             ToolRun.schema("query" to "str:Search query"), "Web") { a ->
             val r = withContext(Dispatchers.IO) { search(a.getString("query")) }
-            if (r.isEmpty()) "No results. Search again with different keywords before answering." else r.mapIndexed { i, t -> (i + 1).toString() + ". " + t.first + " - " + t.second + (if (t.third.isNotBlank()) "\n   " + t.third.take(240) else "") }.joinToString("\n") },
-        ToolDef("web_fetch", "Fetch a web page and return its readable text (first ~9000 characters). Use after web_search to read a result. YouTube trending/search/watch URLs return the real video titles with watch links.",
-            ToolRun.schema("url" to "str:Full https URL"), "Web") { a -> withContext(Dispatchers.IO) { fetch(a.getString("url")) } },
+            if (r.isEmpty()) "No results. Search again with different keywords before answering." else r.mapIndexed { i, t -> (i + 1).toString() + ". " + t.first + " - " + t.second + (if (t.third.isNotBlank()) "\n   " + t.third.take(240) else "") }.joinToString("\n").take(3500) },
+        ToolDef("web_fetch", "Fetch a web page and return its readable text (first ~3500 characters). Use after web_search to read a result. YouTube trending/search/watch URLs return the real video titles with watch links.",
+            ToolRun.schema("url" to "str:Full https URL"), "Web") { a -> withContext(Dispatchers.IO) { fetch(a.getString("url")).take(3500) } },
         ToolDef("open_browser", "Open a page or search in the user's own " + Brand.NAME + " Browser inside the app, so the user sees it. Use when the user asks to open/show a website or search in the browser. For reading pages yourself use web_fetch/browser_scrape instead.",
             ToolRun.schema("url_or_search" to "str:Full https URL, a domain, or search words"), "Web") { a ->
             withContext(Dispatchers.Main) { Web.open(a.getString("url_or_search")) }

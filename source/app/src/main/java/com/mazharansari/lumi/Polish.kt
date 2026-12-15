@@ -119,7 +119,7 @@ fun BotSlot(chatId: String, m: Msg, bot: Bot, live: Boolean) {
             if (!off.isRunning) { AvHop.rect = r; AvHop.id = m.id; AvHop.chat = chatId }
         }.graphicsLayer { translationX = off.value.x; translationY = off.value.y }) {
             val toolsBusy = ToolRun.steps[m.id]?.any { it.status == "running" || it.status == "approve" } == true
-            BotAvatar(bot.avatar, 30.dp, if (m.streaming || toolsBusy) BotState.WORKING else BotState.DEFAULT, mouth = true)
+            BotAvatar(bot.avatar, 34.dp, if (m.streaming || toolsBusy) BotState.WORKING else BotState.DEFAULT, mouth = true, bot = bot)
         }
     }
 }

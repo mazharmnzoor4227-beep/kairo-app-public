@@ -20,8 +20,8 @@ android {
         applicationId = "com.mazharansari.lumi"
         minSdk = 26
         targetSdk = 36
-        versionCode = 70
-        versionName = "2.9.49"
+        versionCode = 77
+        versionName = "2.9.56"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     signingConfigs {
@@ -66,5 +66,7 @@ dependencies {
     implementation("org.apache.commons:commons-compress:1.27.1")
     // 2.3: Room storage for chats, bots, settings and memory (Apache-2.0)
     implementation("androidx.room:room-runtime:2.8.4")
+    // PDF text extraction, all pages, on-device (Apache-2.0): scanned PDFs fall back to Gemini/page images
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     ksp("androidx.room:room-compiler:2.8.4")
 }

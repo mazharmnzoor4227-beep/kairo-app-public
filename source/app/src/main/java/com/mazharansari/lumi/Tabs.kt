@@ -265,7 +265,7 @@ fun BotsTab(state: LazyListState, navPad: Dp) {
                         Box {
                             Row(Modifier.stagger(i).fillMaxWidth().press(onLong = { menuFor = b }) { val bc = S.botChat(b); bc.unread = false; S.push(Screen.BotChat(b.id, bc.id)) }
                                 .padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                BotAvatar(b.avatar, 52.dp, if (S.streaming[c?.id ?: ""] == true) BotState.WORKING else BotState.DEFAULT)
+                                BotAvatar(b.avatar, 52.dp, if (S.streaming[c?.id ?: ""] == true) BotState.WORKING else BotState.DEFAULT, animate = false, bot = b)
                                 Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                                     Text(b.name, color = p.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(c?.msgs?.lastOrNull()?.text ?: b.instr, color = p.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -300,6 +300,9 @@ fun BotEditScreen(id: String?) {
     val b = S.bot(id); val p = pal; val h = haptic()
     var name by remember { mutableStateOf(b?.name ?: "") }; var instr by remember { mutableStateOf(b?.instr ?: "") }
     var av by remember { mutableIntStateOf(b?.avatar ?: 0) }
+    var visiFig by remember { mutableStateOf(b?.let { visiFigureForBot(it) } ?: visiFigureForIndex(av)) }
+    var visiMood by remember { mutableStateOf(b?.let { visiMoodForBot(it) } ?: "warm") }
+    var visiForm by remember { mutableStateOf(b?.let { visiFormForBot(it) } ?: "figure") }
     // Real model only: "provider:model" from a connected provider, or "" = Auto. Old fake ids (lumi-*) become Auto.
     var model by remember { mutableStateOf(b?.model?.takeIf { it.contains(":") } ?: "") }
     LaunchedEffect(Unit) { if (S.providerKeys.isNotEmpty()) Llm.refreshAll(); Llm.ensureAntigravity() }
@@ -309,15 +312,10 @@ fun BotEditScreen(id: String?) {
     Column(Modifier.fillMaxSize().imePadding()) {
         TopBar(if (b == null) "New bot" else "Edit bot")
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-            Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) { BotAvatar(av, 96.dp, mouth = true) }
-            Text("Avatar", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
-            LazyVerticalGrid(GridCells.Fixed(4), Modifier.height(330.dp), userScrollEnabled = false, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(FLUFFY24) { i, _ ->
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Box(Modifier.clip(CircleShape).border(2.dp, if (av == i) Coral else Color.Transparent, CircleShape).press { h(Fx.H.SELECT); av = i }.padding(3.dp)) { BotAvatar(i, 52.dp, if (av == i) BotState.WORKING else BotState.DEFAULT) }
-                    }
-                }
-            }
+            Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) { VisiAvatar(visiFig, visiMood, visiForm, "idle", 104.dp) }
+            VisiChoiceChips("Visi character", VISI_FIGURES, visiFig) { visiFig = it; av = VISI_FIGURES.indexOf(it).coerceAtLeast(0) }
+            VisiChoiceChips("Resting mood", VISI_FEELINGS, visiMood) { visiMood = it }
+            VisiChoiceChips("Form", listOf("figure", "ball"), visiForm) { visiForm = it }
             Spacer(12.dp)
             OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Bot name") }, placeholder = { Text("e.g. Marketing Bot") }, singleLine = true, shape = RoundedCornerShape(16.dp), colors = fieldColors())
             Spacer(12.dp)
@@ -379,8 +377,8 @@ fun BotEditScreen(id: String?) {
         PillButton(if (b == null) "Create" else "Save", Modifier.padding(20.dp).fillMaxWidth().navigationBarsPadding()) {
             if (name.isBlank()) return@PillButton
             h(Fx.H.SELECT); Fx.chime()
-            if (b == null) { val nb = Bot("b" + S.nid(), name.trim(), instr.trim().ifEmpty { "You are a helpful assistant." }, av, model.ifEmpty { Brain.modelFor(name, instr) }); S.bots.add(0, nb); saveBotTools(nb.id, toolSel); BotBrain.provision(nb) }
-            else { b.name = name.trim(); b.instr = instr.trim(); b.avatar = av; b.model = model; saveBotTools(b.id, toolSel)
+            if (b == null) { val nb = Bot("b" + S.nid(), name.trim(), instr.trim().ifEmpty { "You are a helpful assistant." }, av, model.ifEmpty { Brain.modelFor(name, instr) }); S.bots.add(0, nb); S.choice["bot.visiFigure:" + nb.id] = visiFig; S.choice["bot.visiMood:" + nb.id] = visiMood; S.choice["bot.visiForm:" + nb.id] = visiForm; saveBotTools(nb.id, toolSel); BotBrain.provision(nb) }
+            else { b.name = name.trim(); b.instr = instr.trim(); b.avatar = av; b.model = model; S.choice["bot.visiFigure:" + b.id] = visiFig; S.choice["bot.visiMood:" + b.id] = visiMood; S.choice["bot.visiForm:" + b.id] = visiForm; saveBotTools(b.id, toolSel)
                 BotBrain.get(b.id)?.let { br -> if (persona.isNotBlank()) BotBrain.put(b.id, br.copy(persona = persona.trim(), style = style.trim())) }; S.chats.firstOrNull { it.botId == b.id }?.title = b.name }
             S.save(); S.pop()
         }
@@ -393,20 +391,24 @@ fun BotChatScreen(id: String, chatId: String = "") {
     val c = remember(id, chatId) { S.chat(chatId)?.takeIf { it.botId == b.id } ?: S.botChat(b) }; val p = pal
     LaunchedEffect(c.msgs.size) { c.unread = false }
     val navPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    Box(Modifier.fillMaxSize()) {
     ChatPane(c, "Message ${b.name}", navPad, topPad = 110.dp, newChat = { c },
         empty = { Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            BotAvatar(b.avatar, 80.dp); Spacer(14.dp)
+            // No static avatar here: the single draggable VisiBotCompanion is the avatar.
             Text(b.name, fontFamily = SerifF, fontSize = 26.sp, color = p.text); Spacer(8.dp)
             Text(b.instr, color = p.muted, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center) } },
         header = {
             Row(Modifier.fillMaxWidth().background(p.bg).statusBarsPadding().padding(start = 8.dp, end = 8.dp, top = 6.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconBtn(Ic.ArrowBack, "Back") { S.tab = 2; S.pop() }
-                BotAvatar(b.avatar, 36.dp, if (S.streaming[c.id] == true) BotState.WORKING else BotState.DEFAULT)
+                // Workstream 9: clean top bar — bot name only, no avatar here
+                // (the avatar lives in the bot list and the draggable companion).
                 Text(b.name, Modifier.weight(1f).padding(start = 10.dp), fontSize = 17.sp, fontWeight = FontWeight.Medium, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 IconBtn(Ic.Add, "New Session") { val ns = S.newBotSession(b); S.pop(); S.push(Screen.BotChat(b.id, ns.id)) }
                 IconBtn(Ic.Edit, "Edit bot") { S.push(Screen.BotEdit(b.id)) }
             }
         })
+    VisiBotCompanion(b, c, Modifier.align(Alignment.TopEnd).padding(top = 120.dp, end = 10.dp))
+    }
 }
 
 // ---------------- artifacts ----------------

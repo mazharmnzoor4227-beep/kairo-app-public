@@ -83,11 +83,9 @@ private fun Color.shade(k: Float) = if (k >= 0f) lerp(this, Color.White, k) else
  * bot-avatars package (see BotShapes). All motion is read in the draw/layer phase only (no recomposition per frame).
  */
 @Composable
-fun BotAvatar(i: Int, size: Dp = 48.dp, state: BotState = BotState.DEFAULT, mouth: Boolean = false, modifier: Modifier = Modifier, animate: Boolean = true) {
-    // 2.2: fluffy plush avatars replace the vector shapes everywhere (header, replies, bot list, editor).
-    // Heat fix: [animate] = false makes list/picker rows static; the vector code below is unreachable
-    // (early return), so its infinite transition never runs and costs nothing.
-    if (true) { FluffyAvatar(i, size, state == BotState.WORKING, modifier, animate); return }
+fun BotAvatar(i: Int, size: Dp = 48.dp, state: BotState = BotState.DEFAULT, mouth: Boolean = false, modifier: Modifier = Modifier, animate: Boolean = true, bot: Bot? = null) {
+    // visi avatars everywhere (PDF workstream 9); the old vector code below is unreachable.
+    if (true) { VisiAvatar(bot?.let { visiFigureForBot(it) } ?: visiFigureForIndex(i), bot?.let { visiMoodForBot(it) } ?: "warm", bot?.let { visiFormForBot(it) } ?: "figure", if (state == BotState.WORKING) "work" else "idle", size, modifier, animate, framing = if (size <= 56.dp) "face" else "bust"); return }
     val t = BotShapes.all[i.mod(BotShapes.all.size)]
     val body = remember(t.id) { PathParser().parsePathString(t.body).toPath() }
     val extra = remember(t.id) { if (t.extra.isEmpty()) null else PathParser().parsePathString(t.extra).toPath() }

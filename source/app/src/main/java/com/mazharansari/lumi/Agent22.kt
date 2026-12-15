@@ -61,19 +61,47 @@ object ToolRun {
     fun live(line: String) { liveStep?.let { it.result = (it.result + line + "\n").takeLast(6000) } }
     private var toolsCache: Pair<Long, List<ToolDef>>? = null
     private var toolsCacheBot: String? = null
-    fun toolsFor(botId: String?): List<ToolDef> {
+    /** PDF workstream 1: a research turn carries ONLY these schemas. Dumping all
+     *  30+ MCP/connector/Linux schemas into every call is what made Groq answer
+     *  400 tool_use_failed and free models reject the whole request. */
+    val RESEARCH_TOOLS = setOf("web_search", "web_fetch", "memory", "update_self")
+    private val RESEARCH_WORDS = listOf("research", "tahqeeq", "trending", "trend", "latest",
+        "news", "youtube", "viral", "web search", "search karo", "dhundo", "dhoondo",
+        "current", "aaj kal", "abhi kya", "report banao")
+    private val PROJECT_WORDS = listOf("project", "file banao", "file bana", "save karo",
+        "save kar", "pdf banao", "present_file", "present_pdf", "/projects/")
+    fun toolsFor(botId: String?, route: ToolFix29.Route? = null, prompt: String = ""): List<ToolDef> {
+        val pl = prompt.lowercase()
+        // Web-research turn: the Researcher bot always, or a research ask that is
+        // not build/connector work. A connector/project the user explicitly
+        // names is added back below — only that one, never the whole catalog.
+        val researchTurn = botId == "expert-researcher" ||
+            (route != ToolFix29.Route.BUILD && route != ToolFix29.Route.CONNECTOR &&
+                RESEARCH_WORDS.any { pl.contains(it) })
+        val namedConnectors = if (!researchTurn) emptySet() else
+            (OneClick.list.map { it.slug to it.name } + listOf("github" to "GitHub"))
+                .filter { (slug, name) -> pl.contains(slug) || pl.contains(name.lowercase()) }
+                .map { it.first }.toSet()
+        val projectNamed = researchTurn && PROJECT_WORDS.any { pl.contains(it) }
+        val scopeKey = (botId ?: "") + "|" + route + "|" +
+            if (researchTurn) "research:" + namedConnectors.sorted().joinToString(",") +
+                if (projectNamed) "+project" else "" else "full"
         // Building the full catalog every message made replies stick; 30s cache.
+        // The cache key carries the scope, so a scoped research list can never
+        // poison the next full-tool turn (or the other way round).
         toolsCache?.let { (at, list) ->
-            if (toolsCacheBot == botId && System.currentTimeMillis() - at < 30_000) return list }
+            if (toolsCacheBot == scopeKey && System.currentTimeMillis() - at < 30_000) return list }
         // Crash guard: one broken source (malformed stored MCP tool, connector catalog, ...) must
         // not kill the whole chat; it is dropped and the rest still work.
         fun safe(src: String, f: () -> List<ToolDef>): List<ToolDef> = runCatching { f() }
             .getOrElse { e -> if (e is kotlinx.coroutines.CancellationException) throw e; Diag.log("toolsFor: $src dropped: " + (e.message ?: e.javaClass.simpleName)); emptyList() }
         val all = safe("agent26") { AgentTools26.tools() } + safe("agent25") { AgentTools25.tools() } + safe("github") { GitAgent.tools() } +
             safe("projects") { Projects.tools() } + safe("linux") { LinuxAgent.tools() } + safe("skills") { Skills.tools(botId) } +
-            safe("mcp") { Mcp.tools(botId) } + safe("bots") { BotBrain.tools(botId) } + safe("connectors") { ConnectorAgent.tools() }
-        // EVERY tool reaches the model, for the main chat and every bot: no kit/group filter may
-        // hide tools (that made the agent refuse work it could do). Duplicates are dropped and
+            safe("mcp") { Mcp.tools(botId) } + safe("bots") { BotBrain.tools(botId) } + safe("connectors") { ConnectorAgent.tools() } +
+            safe("image") { ImageGen.tools(botId) }
+        // Every tool reaches the model on a normal turn (no kit/group filter may
+        // hide tools — that made the agent refuse work it could do); a research
+        // turn is scoped below. Duplicates are dropped and
         // schemas are sanitized, because one malformed MCP/connector schema used to make the
         // provider reject the whole request and the reply silently fell back to plain chat.
         // Names are made provider-safe (^[A-Za-z0-9_-]{1,64}$) and deduplicated AFTER
@@ -84,8 +112,21 @@ object ToolRun {
         val seen = HashSet<String>(); val keep = HashSet<Int>()
         renamed.withIndex().sortedBy { if (ToolFix29.isConnectorTool(it.value)) 0 else 1 }
             .forEach { if (seen.add(it.value.name)) keep.add(it.index) }
-        val out = renamed.filterIndexed { i, _ -> i in keep }
-        toolsCache = System.currentTimeMillis() to out; toolsCacheBot = botId
+        val deduped = renamed.filterIndexed { i, _ -> i in keep }
+        // Scope per bot/route (PDF workstream 1): Researcher / web-research gets
+        // web_search, web_fetch, memory and self (update_self) only, plus the
+        // tools of a connector the user explicitly named in this message, plus
+        // project file tools when a project/file deliverable is explicitly asked.
+        val out = if (!researchTurn) deduped else deduped.filter { t ->
+            t.name in RESEARCH_TOOLS ||
+                (namedConnectors.isNotEmpty() && ToolFix29.isConnectorTool(t) &&
+                    namedConnectors.any { slug ->
+                        t.name.startsWith("mcp_" + slug + "_") ||
+                            t.name.startsWith(slug + "_") }) ||
+                (projectNamed && t.name in setOf("project_write_files", "project_preview",
+                    "present_file", "present_pdf"))
+        }
+        toolsCache = System.currentTimeMillis() to out; toolsCacheBot = scopeKey
         return out
     }
 
@@ -111,19 +152,35 @@ object ToolRun {
         val sb = StringBuilder()
         sb.append("You are a full agent inside " + Brand.NAME + " with REAL tools, listed below. Choose and call the right tool yourself whenever the task needs it; never say you cannot do something a tool below can do, never ask the user to do it manually, and never claim a tool does not exist. If a tool errors, read the error, fix the arguments or setup, and retry another way. Tools available in this chat (" + tools.size + "): " +
             tools.groupBy { it.group }.entries.joinToString("; ") { (g, ts) -> g + ": " + ts.joinToString(", ") { it.name } } + ".")
-        val conn = OneClick.list.filter { OneClick.connected(it) }
-        if (conn.isNotEmpty() || GitAgent.token() != null) {
+        // Catalog agrees with the function list actually sent (scoped research
+        // turns must not be told connector/3D/project tools exist in this reply).
+        val names0 = tools.map { it.name }.toSet()
+        val conn = OneClick.list.filter { o -> OneClick.connected(o) &&
+            tools.any { it.name.startsWith("mcp_" + o.slug + "_") } }
+        val ghHere = GitAgent.token() != null && tools.any { it.name.startsWith("github_") }
+        if (conn.isNotEmpty() || ghHere) {
             sb.append("\nConnected connectors (already authorized by the user, usable right now in this chat and in bots):")
             conn.forEach { o ->
                 val names = tools.filter { it.name.startsWith("mcp_" + o.slug + "_") }.map { it.name }
-                sb.append("\n- " + o.name + ": " + (if (names.isEmpty()) "connected, its tools are being refreshed" else names.joinToString(", ")) +
+                sb.append("\n- " + o.name + ": " + names.joinToString(", ") +
                     ". When the user asks for " + o.name + " work (create or update pages, databases, records, deploys, sites, issues — whatever these tools cover), CALL these tools and do it for real; reads run freely, writes ask the user's approval in the chat, which is expected. Search/fetch first when you need an existing page, database or project id. Put the real Result link a tool returns in your final reply so its card shows in the chat.")
             }
-            if (GitAgent.token() != null) sb.append("\n- GitHub: connected" + (S.choice["connName:github"]?.let { " as " + it } ?: "") +
+            if (ghHere) sb.append("\n- GitHub: connected" + (S.choice["connName:github"]?.let { " as " + it } ?: "") +
                 ". Use the github_* tools for real work: github_create_repo, github_commit_files, github_setup_android_build, github_run_workflow, github_wait_run, github_run_logs, github_download_apk. Writes ask approval. If a GitHub call fails with 403/404, call github_check_access and follow its guidance (usually the GitHub App must be installed on the repositories).")
             sb.append("\nNever say a connected connector's tools are not exposed, unavailable or missing from your toolset, and never ask the user to switch model — if a model cannot run these tools the app automatically retries with another model. Do not pretend the connector is disconnected.")
         }
-        sb.append(" For any 3D model, object, product mockup or render, use sculta_render (it builds the model, exports GLB, renders a PNG and shows a rotatable 3D preview card in the chat), then present_3d if needed. For code/apps use project_write_files + project_preview, linux_shell for commands/packages, GitHub tools for repos/APK builds, web tools for research, open_browser to show pages, and present_file/present_pdf/present_video for deliverables. This app is for every kind of work: do it, then show the result in the chat.")
+        val hints = ArrayList<String>()
+        if ("sculta_render" in names0) hints.add("For any 3D model, object, product mockup or render, use sculta_render (it builds the model, exports GLB, renders a PNG and shows a rotatable 3D preview card in the chat), then present_3d if needed.")
+        if ("project_write_files" in names0) hints.add("For code/apps use project_write_files + project_preview.")
+        if ("linux_shell" in names0) hints.add("Use linux_shell for commands/packages.")
+        if (ghHere) hints.add("Use GitHub tools for repos/APK builds.")
+        if ("generate_image" in names0) hints.add("For ANY image, logo, banner, poster, thumbnail or visual, call generate_image with a detailed prompt (never refuse image work, never say you cannot make images), then put the returned /projects/attachments/<file> path on its own line in your reply so the image card shows.")
+        if ("web_search" in names0) hints.add("Use web_search + web_fetch for research and current information.")
+        if ("open_browser" in names0) hints.add("Use open_browser to show pages.")
+        if (listOf("present_file", "present_pdf", "present_video").any { it in names0 })
+            hints.add("Use present_file/present_pdf/present_video for deliverables.")
+        if (hints.isNotEmpty()) sb.append(" " + hints.joinToString(" ") +
+            " This app is for every kind of work: do it, then show the result in the chat.")
         return sb.toString()
     }
 
@@ -209,8 +266,135 @@ object ToolRun {
         }
     }
 
+    /** Gemini tool calling on the NATIVE REST endpoint (generateContent +
+     *  functionDeclarations/functionCall/functionResponse), never the
+     *  OpenAI-compatible route — AQ. auth keys and Gemini tool schemas work
+     *  reliably only here. Same steps/gate/caps as the OpenAI loop. */
+    private fun geminiSchema(s: JSONObject): JSONObject {
+        val out = JSONObject()
+        val keys = s.keys()
+        while (keys.hasNext()) { val k = keys.next()
+            if (k in setOf("additionalProperties", "\$schema", "\$defs", "definitions", "strict")) continue
+            when (val v = s.opt(k)) {
+                is JSONObject -> out.put(k, geminiSchema(v))
+                is JSONArray -> { val a = JSONArray(); for (i in 0 until v.length()) {
+                    val e = v.opt(i); a.put(if (e is JSONObject) geminiSchema(e) else e) }; out.put(k, a) }
+                else -> out.put(k, v)
+            }
+        }
+        if (out.optString("type") == "object" && !out.has("properties"))
+            out.put("properties", JSONObject())
+        return out
+    }
+
+    private suspend fun geminiNativeRun(model: String, system: String,
+        hist: List<Pair<String, Any>>, tools: List<ToolDef>, msgId: Long,
+        onText: (String) -> Unit): String = withContext(Dispatchers.IO) {
+        if (Mcp.servers.any { it.enabled } && System.currentTimeMillis() - lastMcpRefresh > 60_000) {
+            lastMcpRefresh = System.currentTimeMillis()
+            runCatching { Mcp.refreshConnected() }
+        }
+        val contents = JSONArray()
+        for ((role, content) in hist) {
+            val parts = JSONArray()
+            when (content) {
+                is String -> if (content.isNotBlank()) parts.put(JSONObject().put("text", content))
+                is JSONArray -> for (i in 0 until content.length()) {
+                    val o = content.optJSONObject(i) ?: continue
+                    when (o.optString("type")) {
+                        "text" -> o.optString("text").takeIf { it.isNotBlank() }
+                            ?.let { parts.put(JSONObject().put("text", it)) }
+                        "image_url" -> { val url = o.optJSONObject("image_url")?.optString("url").orEmpty()
+                            val b64 = url.substringAfter("base64,", "")
+                            if (b64.isNotBlank()) parts.put(JSONObject().put("inline_data", JSONObject()
+                                .put("mime_type", url.substringAfter("data:").substringBefore(";").ifBlank { "image/jpeg" })
+                                .put("data", b64))) }
+                    }
+                }
+                else -> parts.put(JSONObject().put("text", content.toString()))
+            }
+            if (parts.length() > 0) contents.put(JSONObject()
+                .put("role", if (role == "assistant") "model" else "user").put("parts", parts))
+        }
+        val decls = JSONArray()
+        tools.forEach { t -> decls.put(JSONObject().put("name", t.name)
+            .put("description", t.desc.take(1000)).put("parameters", geminiSchema(t.schema))) }
+        val list = steps.getOrPut(msgId) { mutableStateListOf() }
+        withContext(Dispatchers.Main) { Think29.start(msgId) }
+        var text = ""; var round = 0; var repeats = 0; var lastSig = ""
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/" +
+            model.removePrefix("models/") + ":generateContent"
+        while (round < 60) {
+            val body = JSONObject().put("contents", contents)
+                .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", decls)))
+                .put("toolConfig", JSONObject().put("functionCallingConfig",
+                    JSONObject().put("mode", "AUTO")))
+                .put("generationConfig", JSONObject().put("maxOutputTokens", 8192))
+            if (system.isNotBlank()) body.put("systemInstruction",
+                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+            val o = post("gemini", url, body)
+            val content = o.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")
+                ?: error("Gemini returned an unreadable response. Please send again.")
+            val parts = content.optJSONArray("parts") ?: JSONArray()
+            val calls = ArrayList<Pair<String, JSONObject>>()
+            val sb = StringBuilder()
+            for (i in 0 until parts.length()) { val part = parts.optJSONObject(i) ?: continue
+                if (part.optBoolean("thought")) continue
+                part.optString("text").takeIf { it.isNotEmpty() }?.let { sb.append(it) }
+                part.optJSONObject("functionCall")?.let { fc ->
+                    calls.add(fc.optString("name") to (fc.optJSONObject("args") ?: JSONObject())) }
+            }
+            text = sb.toString()
+            withContext(Dispatchers.Main) { Think29.done(msgId) }
+            if (text.isNotBlank()) withContext(Dispatchers.Main) { onText(text) }
+            if (calls.isEmpty()) return@withContext text
+            // Preserve the model turn exactly (incl. thoughtSignature parts).
+            contents.put(content)
+            val respParts = JSONArray()
+            for ((name, rawArgs) in calls) {
+                val t = tools.firstOrNull { it.name == name }
+                val args = if (t != null) ToolFix29.translateArgs(rawArgs, t.keyBack) else rawArgs
+                val st = ToolStep(System.nanoTime(), t?.group ?: "tool", name, args.toString().take(60000))
+                withContext(Dispatchers.Main) { list.add(st) }
+                liveStep = st
+                val out = try {
+                    if (t == null) { st.status = "error"; "Unknown tool $name. Use exact names only." }
+                    else if (!withContext(Dispatchers.Main) { gate(msgId, t, args, st) }) {
+                        st.status = "denied"; "The user declined this action." }
+                    else { val r = t.run(args); st.status = "done"
+                        if (r.length > 20000) r.take(20000) + "\n[output truncated]" else r }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    if (st.status == "running" || st.status == "approve") st.status = "denied"; throw e
+                } catch (e: Throwable) {
+                    st.status = "error"; Diag.log("tool $name failed: " + (e.message ?: e.javaClass.simpleName))
+                    "Error: " + (e.message?.take(500) ?: e.javaClass.simpleName)
+                } finally {
+                    liveStep = null; st.gate = null; st.end = System.nanoTime()
+                    if (st.status == "running" || st.status == "approve") st.status = "error"
+                }
+                val capped = if (name in setOf("web_search", "web_fetch", "browser_scrape") && out.length > 3500)
+                    out.take(3430) + "\n[truncated at 3500 chars]" else out
+                st.result = capped.take(6000)
+                respParts.put(JSONObject().put("functionResponse", JSONObject()
+                    .put("name", name).put("response", JSONObject().put("result", capped))))
+            }
+            contents.put(JSONObject().put("role", "user").put("parts", respParts))
+            val sig = calls.joinToString("|") { it.first + ":" + it.second.toString() }
+            if (sig == lastSig) repeats++ else repeats = 0
+            lastSig = sig
+            if (repeats >= 3) break
+            round++
+            if (round < 60) withContext(Dispatchers.Main) { Think29.next(msgId, round) }
+        }
+        if (text.isBlank()) "Stopped after repeated tool steps. Everything done so far is saved above."
+        else text
+    }
+
     /** Tool-calling loop (OpenAI-compatible tools for Groq/Gemini/OpenRouter/etc., Anthropic tool_use). Returns the final text. */
-    suspend fun run(p: String, model: String, system: String, hist: List<Pair<String, Any>>, tools: List<ToolDef>, msgId: Long, onText: (String) -> Unit): String = withContext(Dispatchers.IO) {
+    suspend fun run(p: String, model: String, system: String, hist: List<Pair<String, Any>>, tools: List<ToolDef>, msgId: Long, onText: (String) -> Unit): String {
+        // Gemini tools always on the native REST endpoint, never OpenAI route.
+        if (p == "gemini") return geminiNativeRun(model, system, hist, tools, msgId, onText)
+        return withContext(Dispatchers.IO) {
         val b = Llm.base(p) ?: error("Unknown provider")
         val anth = p == "anthropic"
         val msgs = JSONArray()
@@ -221,7 +405,7 @@ object ToolRun {
         // reach the model in THIS reply. Merge fresh MCP + GitHub tools by name.
         // Refresh at most once a minute: re-listing every connector on every
         // reply made even "Hi" wait on the network.
-        if (System.currentTimeMillis() - lastMcpRefresh > 60_000) {
+        if (Mcp.servers.any { it.enabled } && System.currentTimeMillis() - lastMcpRefresh > 60_000) {
             lastMcpRefresh = System.currentTimeMillis()
             runCatching { Mcp.refreshConnected() }
         }
@@ -256,7 +440,7 @@ object ToolRun {
             pruneToolHistory(msgs)
             val body = JSONObject().put("model", model).put("messages", msgs).put("tools", tj).also { if (!anth) it.put("tool_choice", "auto") }
             if (anth) body.put("system", system).put("max_tokens", 4096)
-            Llm.thoughts(p, model, body, false)
+            if (p != "gemini") Llm.thoughts(p, model, body, false) // PDF: extra_body breaks Gemini tool endpoint
             val url = if (anth) "$b/messages" else "$b/chat/completions"
             val calls = ArrayList<Triple<String, String, JSONObject>>()
             var streamed = false
@@ -357,9 +541,13 @@ object ToolRun {
                     liveStep = null; st.gate = null; st.end = System.nanoTime()
                     if (st.status == "running" || st.status == "approve") st.status = "error"
                 }
-                st.result = out.take(6000); outs.add(out)
-                if (anth) results.put(JSONObject().put("type", "tool_result").put("tool_use_id", cid).put("content", out.take(20000)))
-                else msgs.put(JSONObject().put("role", "tool").put("tool_call_id", cid).put("content", out.take(20000)))
+                // Research results capped at 3500 chars so a long page cannot
+                // blow the next model round into a rate limit mid-search.
+                val capped = if (name in setOf("web_search", "web_fetch", "browser_scrape") && out.length > 3500)
+                    out.take(3430) + "\n[truncated at 3500 chars]" else out
+                st.result = capped.take(6000); outs.add(capped)
+                if (anth) results.put(JSONObject().put("type", "tool_result").put("tool_use_id", cid).put("content", capped.take(20000)))
+                else msgs.put(JSONObject().put("role", "tool").put("tool_call_id", cid).put("content", capped.take(20000)))
             }
             if (anth) msgs.put(JSONObject().put("role", "user").put("content", results))
             val sig = calls.joinToString("|") { it.second + ":" + it.third.toString() }.let { it.length.toString() + ":" + it.hashCode() }
@@ -382,6 +570,7 @@ object ToolRun {
             "Reached the 60 tool-round limit for one reply. Everything done so far is saved above — send \"continue\" and I will carry on from there."
         }
         if (text.isBlank()) endNote else text + "\n\n" + endNote
+        }
     }
 }
 

@@ -7,7 +7,14 @@ import android.media.AudioTrack
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.util.Base64
 import android.util.Log
+import com.mazharansari.lumi.Toasts
+import com.mazharansari.lumi.Vault
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -24,9 +31,16 @@ import java.util.Locale
 import kotlin.coroutines.coroutineContext
 
 /**
- * Yachiyo's voice: the system text-to-speech rendered to a WAV first, so the avatar gets a real vowel lip-sync
- * track ([mouth], 50 fps) while it plays. [stop] cuts it at once (barge-in). Urdu falls back to Hindi, then to the
- * device language, when the engine has no Urdu voice.
+ * Yachiyo's voice. Message read-aloud ([speak], and the streaming path through [speakPhone] outside a call)
+ * uses natural neural voices ONLY, in this order: Gemini TTS (the user's Gemini key; Urdu/Hindi/English),
+ * Kokoro local (English, when downloaded), Higgs, ElevenLabs. If none is available it shows a toast instead
+ * of ever playing Android's robotic system TextToSpeech (Workstream 3B).
+ *
+ * The ONE exception is the Antigravity-account live call (Mazhar's order, v2.9.51): that route has no API key
+ * and its 9 named voice chips are phone-TTS voice/pitch/rate presets, so inside a call [speakPhone] tries the
+ * natural chain first when a Gemini key exists and otherwise keeps the minimal phone TTS for that call route
+ * only, so the call never goes silent. [stop] cuts playback at once (barge-in); the avatar gets a real vowel
+ * lip-sync track ([mouth], 50 fps) from the rendered WAV while it plays.
  */
 object YachiyoVoice {
     private const val TAG = "YachiyoVoice"
@@ -86,39 +100,11 @@ object YachiyoVoice {
         cancelled = false
         _speaking.value = true
         try {
-            for (chunk in chunks(plain, 1500)) {
+            for (chunk in chunks(plain, 1200)) {
                 if (cancelled || !coroutineContext.isActive) return false
-                val eng = com.mazharansari.lumi.S.ch("voiceEngine", "Auto")
-                if ((eng == "Auto" || eng == "Higgs") && Higgs.usable()) {
-                    val hf = File(context.cacheDir, "higgs_tts.wav")
-                    val ok = withContext(Dispatchers.IO) { Higgs.synth(chunk, hf) }
-                    if (cancelled) return false
-                    if (ok && play(hf)) continue
-                }
-                if ((eng == "Auto" || eng == "ElevenLabs") && Eleven.usable()) {
-                    val ef = File(context.cacheDir, "eleven_tts.wav")
-                    val ok = withContext(Dispatchers.IO) { Eleven.synth(chunk, ef) }
-                    if (cancelled) return false
-                    if (ok && play(ef)) continue
-                }
-                if ((eng == "Auto" || eng == "Kokoro") && Kokoro.ready(context) && Higgs.detectLang(chunk) == "en") {
-                    val p = withContext(Dispatchers.IO) { PcmPlayer(Kokoro.rate(context)) }
-                    val ok = try { withContext(Dispatchers.IO) { Kokoro.speak(context, chunk, p) }.also { if (it) p.drain() } } finally { p.stop() }
-                    if (cancelled) return false
-                    if (ok) continue
-                }
-                val engine = engine(context) ?: return false
-                engine.language = chooseLocale(engine, languageTag ?: Higgs.detectLang(chunk))
-                val file = File(context.cacheDir, "yachiyo_tts.wav")
-                val id = "y" + System.nanoTime()
-                val done = CompletableDeferred<Boolean>()
-                synchronized(waits) { waits[id] = done }
-                val r = engine.synthesizeToFile(chunk, Bundle(), file, id)
-                val synthOk = r == TextToSpeech.SUCCESS && (withTimeoutOrNull(30_000) { done.await() } ?: false)
-                if (cancelled) return false
-                if (!synthOk || !play(file)) {
-                    // Some engines refuse synthesizeToFile: speak directly with a level-only mouth.
-                    if (!speakDirect(engine, chunk)) return false
+                if (!naturalSpeak(context, chunk)) {
+                    if (!cancelled) noVoiceToast()
+                    return false
                 }
             }
             return !cancelled
@@ -131,12 +117,128 @@ object YachiyoVoice {
         }
     }
 
-    /** Phone voice only (used by the streaming path after the cloud engines and Kokoro were tried). */
+    /**
+     * Streaming-path sentence voice (called by StreamTts.sentence, which has already tried ElevenLabs and
+     * Kokoro outside a call). Name kept for that caller; the behaviour is no longer "phone voice":
+     *  - Outside a call (message read-aloud): Gemini TTS, then Higgs, then the no-voice toast. Android
+     *    TextToSpeech is never used.
+     *  - Inside a call (Antigravity-account / classic route): the natural chain first when a Gemini key
+     *    exists; otherwise the minimal phone TTS below, ONLY for this account call route, because its
+     *    9 voice chips are phone-TTS presets and the call must not break or go silent without a key.
+     */
     suspend fun speakPhone(context: Context, text: String): Boolean {
         cancelled = false
+        if (!Audio23.callMode) {
+            val ok = geminiSpeak(context, text) || higgsSpeak(context, text)
+            if (!ok && !cancelled) noVoiceToast()
+            return ok
+        }
+        if (Vault.key("gemini") != null && geminiSpeak(context, text)) return true
+        if (cancelled) return false
+        return phoneCallSpeak(context, text)
+    }
+
+    /** One chunk through the natural chain: Gemini TTS -> Kokoro (English) -> Higgs -> ElevenLabs. */
+    private suspend fun naturalSpeak(context: Context, chunk: String): Boolean {
+        val eng = com.mazharansari.lumi.S.ch("voiceEngine", "Auto")
+        // "Phone" is a legacy Settings choice: read-aloud never uses Android TTS, so it behaves as Auto here.
+        if ((eng == "Auto" || eng == "Gemini" || eng == "Phone") && geminiSpeak(context, chunk)) return true
+        if (cancelled) return false
+        if ((eng == "Auto" || eng == "Kokoro" || eng == "Phone") && Kokoro.ready(context) && Higgs.detectLang(chunk) == "en") {
+            val p = withContext(Dispatchers.IO) { PcmPlayer(Kokoro.rate(context)) }
+            val ok = try { withContext(Dispatchers.IO) { Kokoro.speak(context, chunk, p) }.also { if (it) p.drain() } } finally { p.stop() }
+            if (ok) return true
+        }
+        if (cancelled) return false
+        if ((eng == "Auto" || eng == "Higgs" || eng == "Phone") && higgsSpeak(context, chunk)) return true
+        if (cancelled) return false
+        if ((eng == "Auto" || eng == "ElevenLabs" || eng == "Phone") && Eleven.usable()) {
+            val ef = File(context.cacheDir, "eleven_tts.wav")
+            val ok = withContext(Dispatchers.IO) { Eleven.synth(chunk, ef) }
+            if (!cancelled && ok && play(ef)) return true
+        }
+        return false
+    }
+
+    private suspend fun higgsSpeak(context: Context, chunk: String): Boolean {
+        if (!Higgs.usable()) return false
+        val hf = File(context.cacheDir, "higgs_tts.wav")
+        val ok = withContext(Dispatchers.IO) { Higgs.synth(chunk, hf) }
+        return !cancelled && ok && play(hf)
+    }
+
+    @Volatile private var lastNoVoiceToast = 0L
+    private suspend fun noVoiceToast() {
+        val now = System.currentTimeMillis()
+        if (now - lastNoVoiceToast < 30_000) return
+        lastNoVoiceToast = now
+        withContext(Dispatchers.Main) { Toasts.show("Download Kokoro local voice or add a Gemini key for natural voice") }
+    }
+
+    /**
+     * Gemini TTS: gemini-2.5-flash-preview-tts via generateContent with AUDIO modality and a prebuilt voice
+     * (the same voice picked for Gemini Live calls). Speaks natural Urdu, Hindi and English. Tries each saved
+     * Gemini key, so one key at quota does not silence read-aloud. Returns false when no key works.
+     */
+    private suspend fun geminiSpeak(context: Context, text: String): Boolean {
+        val keys = Vault.keys("gemini")
+        if (keys.isEmpty()) return false
+        val voice = com.mazharansari.lumi.S.ch("geminiVoice", "Kore").takeIf { it in GeminiLive.VOICES } ?: "Kore"
+        val file = File(context.cacheDir, "gemini_tts.wav")
+        for (key in keys) {
+            if (cancelled) return false
+            val ok = withContext(Dispatchers.IO) { geminiSynth(key, text, voice, file) }
+            if (ok && !cancelled && play(file)) return true
+            if (cancelled) return false
+        }
+        return false
+    }
+
+    private fun geminiSynth(key: String, text: String, voice: String, out: File): Boolean = runCatching {
+        val c = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=" + key)
+            .openConnection() as HttpURLConnection
+        c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 15000; c.readTimeout = 60000
+        c.setRequestProperty("Content-Type", "application/json")
+        val body = JSONObject()
+            .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", text.take(2000))))))
+            .put("generationConfig", JSONObject()
+                .put("responseModalities", JSONArray().put("AUDIO"))
+                .put("speechConfig", JSONObject().put("voiceConfig",
+                    JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice)))))
+        c.outputStream.use { it.write(body.toString().toByteArray()) }
+        if (c.responseCode !in 200..299) {
+            Log.w(TAG, "Gemini TTS HTTP " + c.responseCode)
+            c.disconnect(); return@runCatching false
+        }
+        val resp = JSONObject(c.inputStream.bufferedReader().readText()); c.disconnect()
+        val parts = resp.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+            ?: return@runCatching false
+        var pcm: ByteArray? = null
+        for (i in 0 until parts.length()) {
+            val d = parts.optJSONObject(i)?.optJSONObject("inlineData") ?: continue
+            if (d.optString("mimeType").startsWith("audio")) { pcm = Base64.decode(d.optString("data"), Base64.DEFAULT); break }
+        }
+        val data = pcm ?: return@runCatching false
+        if (data.size < 200) return@runCatching false
+        // Gemini TTS returns raw 24 kHz mono 16-bit PCM; wrap it as WAV for playback + lip-sync.
+        val h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+        h.put("RIFF".toByteArray()).putInt(36 + data.size).put("WAVE".toByteArray()).put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
+            .putInt(24000).putInt(48000).putShort(2).putShort(16).put("data".toByteArray()).putInt(data.size)
+        out.outputStream().use { it.write(h.array()); it.write(data) }
+        true
+    }.getOrDefault(false)
+
+    /**
+     * Minimal Android TextToSpeech, kept ONLY for the Antigravity-account live call route (see class doc):
+     * no API key on that route and the 9 call voice chips are phone-TTS presets. Never used for read-aloud.
+     */
+    private suspend fun phoneCallSpeak(context: Context, text: String): Boolean {
         val engine = engine(context) ?: return false
-        engine.language = chooseLocale(engine, Higgs.detectLang(text))
-        if (!Audio23.callMode) engine.setSpeechRate(Audio23.speed.value)
+        val locale = chooseLocale(engine, Higgs.detectLang(text))
+        engine.language = locale
+        // Named call voice + speed, applied to the real phone TTS voice/pitch/rate.
+        val used = com.mazharansari.lumi.CallVoices.apply(engine, locale)
+        com.mazharansari.lumi.yachiyo.CallLog.add("call voice: " + used)
         val file = File(context.cacheDir, "yachiyo_tts_s.wav")
         val id = "s" + System.nanoTime()
         val done = CompletableDeferred<Boolean>()

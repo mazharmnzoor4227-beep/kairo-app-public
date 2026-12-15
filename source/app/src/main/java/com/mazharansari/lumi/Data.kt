@@ -215,8 +215,10 @@ object S {
         streaming[c.id] = true
         Think29.start(id)   // live "Thinking" step from the first moment, before any token
         val b = bot(c.botId)
-        // Manual = a specific provider:model (bot's own first, then the main pick); Auto = best free model across all connected providers.
-        val manual = b?.model?.takeIf { it.contains(":") } ?: model.takeIf { it.contains(":") }
+        // Manual pick FIRST (Mazhar): the model the user chose in the picker
+        // runs first, never pushed behind routing or a bot preset. Bot preset
+        // only applies on Auto.
+        val manual = model.takeIf { it.contains(":") } ?: b?.model?.takeIf { it.contains(":") }
         jobs[c.id] = scope.launch {
             fun setText(t: String, done: Boolean = false) { val i = c.msgs.indexOfFirst { it.id == id }; if (i >= 0) c.msgs[i] = c.msgs[i].copy(text = t, streaming = !done) }
             if (flag("memory", true) && c.id != "incognito") Memory.learn(if (b != null) "bot:" + b.id else "user", prompt)
@@ -289,9 +291,19 @@ object S {
             val freshPlain = plainCurrent && !continuation && prompt.trim().length <= 300
             // After a restart agy sign-in state is unknown until probed; probe once when
             // it could be the route (build/connector work, explicit pick, no provider).
-            if (!fastChat && (route == ToolFix29.Route.BUILD || route == ToolFix29.Route.CONNECTOR ||
+            if (!fastChat && (route == ToolFix29.Route.BUILD || needsTools ||
                 manual?.substringBefore(":") == Llm.AGY || Llm.connected().isEmpty()))
                 withTimeoutOrNull(12000) { Llm.ensureAntigravity() } // probe never blocks the reply
+            // Only Antigravity signed in + a tool feature (Researcher, Designer
+            // image gen, connectors) + no Gemini/Groq/xAI key: clear message
+            // with a Connect Free Key button, never a generic technical error.
+            // Build work still goes to Antigravity; live call keeps its account route.
+            if (needsTools && route != ToolFix29.Route.BUILD && !callMode && Llm.agySignedIn() &&
+                Vault.keys("gemini").isEmpty() && Vault.keys("groq").isEmpty() && Vault.keys("xai").isEmpty()) {
+                Think29.done(id); Activity26.finish(c, id, "")
+                setText("This feature needs a free Gemini or Groq API key. Tap below to get and connect a free key in 1 minute.\n\n[[CONNECT_FREE_KEY]]", true)
+                streaming[c.id] = false; return@launch
+            }
             val needsVision = Regex("\\[(.*\\.(jpg|jpeg|png|webp|gif|mp4|mov|pdf)[^\\]]*)\\]", RegexOption.IGNORE_CASE)
                 .containsMatchIn(prompt) || prompt.contains("Camera photo")
             if (Llm.cache.isEmpty() && Llm.connected().any { it != Llm.AGY })
@@ -311,6 +323,7 @@ object S {
             }, true) }
             else {
                 var done = false
+                var carryFindings = ""
                 val tried = ArrayList<String>()
                 val replyStart = System.currentTimeMillis()
                 // Global deadline (Hermes/OpenClaw pattern): sequential fallbacks
@@ -322,10 +335,10 @@ object S {
                     Regex("(?i)(deep research|research karo|research kar|gehri research|report banao|tahqeeq)").containsMatchIn(prompt)
                 val deadlineMs = when {
                     deepResearch -> 600_000L
-                    route == ToolFix29.Route.BUILD -> 420_000L
-                    route == ToolFix29.Route.HEAVY -> 300_000L
-                    route == ToolFix29.Route.CONNECTOR -> 240_000L
-                    else -> 120_000L }
+                    route == ToolFix29.Route.BUILD -> 300_000L
+                    route == ToolFix29.Route.HEAVY -> 180_000L
+                    route == ToolFix29.Route.CONNECTOR -> 180_000L
+                    else -> 75_000L }
                 // Heartbeat: elapsed progress every 5s, never silent Thinking.
                 val ticker = scope.launch { while (true) { delay(5000)
                     if (streaming[c.id] != true) break
@@ -345,15 +358,27 @@ object S {
                     Regex("^/([A-Za-z0-9_-]+)").find(prompt.trim())?.groupValues?.get(1)?.let { sn ->
                         Skills.body(sn)?.let { append("\n\nCHOSEN SKILL: The user picked the /" + sn +
                             " skill. Follow these skill instructions for this task:\n" + it) } }
-                    if (!freshPlain) append("\n\nOPTIONS BOX: Whenever you ask the user to confirm or choose between a few clear options (yes/no, proceed or not, pick one of 2-4 choices), end your reply with exactly one line: [[OPTIONS: Yes|No]] — replace Yes|No with the real short options, separated by |. The app shows them as tappable buttons in a separate box; tapping sends that option as the user's message. Never write '(Yes/no)' in the text instead, and never add the options line when you are not asking a choice question." +
+                    // Route.CHAT stays lean (PDF workstream 2): no options-box /
+                    // do-the-work boilerplate for a plain conversation turn.
+                    if (!freshPlain && route != ToolFix29.Route.CHAT) append("\n\nOPTIONS BOX: Whenever you ask the user to confirm or choose between a few clear options (yes/no, proceed or not, pick one of 2-4 choices), end your reply with exactly one line: [[OPTIONS: Yes|No]] — replace Yes|No with the real short options, separated by |. The app shows them as tappable buttons in a separate box; tapping sends that option as the user's message. Never write '(Yes/no)' in the text instead, and never add the options line when you are not asking a choice question." +
                         "\n\nDO THE WORK YOURSELF: You are a complete agent, not a demo. When the user asks for work (build an app/game/website, make an APK, push to GitHub, deploy, give a web link), DO it end to end yourself with your tools in this same turn: create the project/files, commit to GitHub, set up and run the Actions build, wait for it, download the APK and present it, or deploy and give the real live link. Never ask which IDE/editor the user uses, whether GitHub Desktop/Android Studio is installed, or tell the user to do steps manually — none of that is needed, your tools do it. Never stop at a plan, a description, or 'shall I proceed' when the user already said yes or asked for the thing: a yes means start now and finish. Ask a question only when a real choice only the user can make blocks the work, and then use the OPTIONS BOX line. If a route fails, try another way yourself before reporting, and report only real results with real links.")
                     if (attachmentTask) append("\n\nPRIMARY TASK: The user just attached a document. Its content below is the task to do now. Ignore any earlier, unrelated project or game in this chat; do not continue or rebuild that. Build exactly what the attached document asks for.")
                     if (!smallTalk && !freshPlain && flag("memory", true) && c.id != "incognito") Memory.context(b?.let { "bot:" + it.id }).takeIf { it.isNotBlank() }?.let { append("\n\n" + it) }
                     if (callMode) append("\n\nThis is a live voice call. Answer in one to three short, natural spoken sentences. No Markdown, lists, emoji or code.")
-                    if (!freshPlain) choice["work"]?.takeIf { it.isNotBlank() && it != "Other" }?.let { append("\n\nThe user's work: " + it + ".") }
+                    if (!freshPlain && route != ToolFix29.Route.CHAT) choice["work"]?.takeIf { it.isNotBlank() && it != "Other" }?.let { append("\n\nThe user's work: " + it + ".") }
                     if (!freshPlain) choice["prefs"]?.takeIf { it.isNotBlank() }?.let { append("\n\nThe user's personal preferences (follow them):\n" + it.take(2000)) }
                     if (freshPlain) append("\n\nAnswer only this message, directly and briefly, in the user's language. Do not mention earlier work, connectors, Notion, Hugging Face, tools or projects unless the user asks about them.")
-                    append((if (nickname.isNotBlank()) "\n\nThe user's name is " + nickname + "." else "") + " Today is " + java.text.SimpleDateFormat("EEEE d MMMM yyyy", java.util.Locale.US).format(java.util.Date()) + ".")
+                    if (route == ToolFix29.Route.CHAT) {
+                        // Natural main chat (PDF workstream 2): exact language/
+                        // script, never parrot the date/greeting header.
+                        append("\n\nReply naturally and conversationally like a helpful peer in the exact language and script the user uses (Roman Urdu, Urdu, Hindi, English). NEVER repeat today's date or greet with 'Hello <name>! Today is...' unless the user asks for the date.")
+                        // Subtle trailing metadata only, for when it is asked.
+                        append("\n\n(Context only if asked:" +
+                            (if (nickname.isNotBlank()) " user's name is " + nickname + ";" else "") +
+                            " today is " + java.text.SimpleDateFormat("EEEE d MMMM yyyy", java.util.Locale.US).format(java.util.Date()) + ".)")
+                    } else {
+                        append((if (nickname.isNotBlank()) "\n\nThe user's name is " + nickname + "." else "") + " Today is " + java.text.SimpleDateFormat("EEEE d MMMM yyyy", java.util.Locale.US).format(java.util.Date()) + ".")
+                    }
                 }
                 try {
                 val tool = if (fastChat) "" else Links.toolContext(prompt, prov) // plain chat: no connector/tool context injected
@@ -365,7 +390,7 @@ object S {
                     else c.msgs.filter { it.id != id && it.text.isNotBlank() }.takeLast(if (fastChat) 4 else 24)
                 val lastUser = base.indexOfLast { it.role == Role.USER }
                 var visionNote: String? = null
-                val hist: List<Pair<String, Any>> = base.mapIndexed { i, m ->
+                var hist: List<Pair<String, Any>> = base.mapIndexed { i, m ->
                     val r = if (m.role == Role.USER) "user" else "assistant"
                     // Every user message's attachments are rebuilt (document text
                     // is cached), not just the last: a follow-up "ab banao" must
@@ -381,16 +406,24 @@ object S {
                         r to built.content
                     }
                 }
+                    if (carryFindings.isNotBlank()) hist = hist + listOf(
+                        "assistant" to ("Research in progress. Findings so far:\n" + carryFindings as Any),
+                        "user" to ("The previous model hit a rate limit mid-search. Continue from these findings, do not repeat searches already done, fill only a real gap, then write the complete final answer with source links. Reply in my language." as Any))
                     val tools = if (needsTools && ToolRun.supports(prov) && ch("tools", "Auto") != "Off") {
                         // Core tools ALWAYS; connector tools only for connector
                         // work or when named — Notion/HF must not crowd out
                         // web_search/linux_shell on every other task.
-                        val all = ToolRun.toolsFor(b?.id)
+                        // Scoped per bot/route (PDF workstream 1): Researcher and
+                        // web-research turns get web_search/web_fetch/memory/self
+                        // only, unless this message explicitly names a connector
+                        // or a project/file deliverable.
+                        val all = ToolRun.toolsFor(b?.id, route,
+                            if (continuesTask) prevTask + "\n" + prompt else prompt)
                         val pl = prompt.lowercase()
                         val relevant = all.filter { t ->
                             if (!ToolRun.isConnectorTool(t)) true
                             else route == ToolFix29.Route.CONNECTOR ||
-                                pl.contains(t.name.removePrefix("mcp_").substringBefore("_")) ||
+                                pl.replace(" ", "").contains(t.name.removePrefix("mcp_").substringBefore("_")) ||
                                 (t.name.startsWith("github_") && listOf("github","apk","repo","deploy","build").any { pl.contains(it) })
                         }
                         ToolRun.forProvider(relevant, prov, mid)
@@ -405,6 +438,13 @@ object S {
                             buildProject = if (prov == Llm.AGY) buildProject else null, fast = fastChat) { s -> setText(Llm.stripThink(s)); Think29.fromContent(id, 0, s); if (Llm.stripThink(s).isNotBlank()) Think29.done(id) }
                         else try { ToolRun.run(prov, mid, sys3, hist, tools, id) { s -> setText(Llm.stripThink(s)) } } catch (e: CancellationException) { throw e } catch (e: Throwable) { // crash guard: tool/connector Errors also become a clean chat error, never a crash
                             if (ToolRun.steps[id]?.any { it.name != "__think" } == true) throw e
+                            // PDF workstream 1: tool_use_failed / 400 / 429 retries
+                            // the NEXT tool-capable candidate (Groq -> Gemini ->
+                            // xAI -> OpenRouter) instead of degrading to a plain
+                            // tool-less reply on this same model. The candidate
+                            // loop below owns that retry; only the last candidate
+                            // falls through to the plain-answer rescue.
+                            if (ci < cands.lastIndex && ToolFix29.isToolRetryable(e.message)) throw e
                             // Provider rejected the tool list before any tool ran. With connected
                             // connectors in the list, a plain-chat fallback would carry the catalog
                             // claiming those tools exist, and the model would fake or refuse the
@@ -447,12 +487,22 @@ object S {
                     val blank = shown.isEmpty() || shown.startsWith("Trying another model")
                     // Never fall through to another model after a tool ran: a write
                     // (Notion page, commit, deploy) must not run twice.
-                    val toolsRan = ToolRun.steps[id]?.any { it.name != "__think" } == true
-                    if (ci < cands.lastIndex && blank && !toolsRan &&
+                    val ranSteps = ToolRun.steps[id].orEmpty().filter { it.name != "__think" }
+                    val toolsRan = ranSteps.isNotEmpty()
+                    // Read-only tools (search/fetch/read) are safe to hand over:
+                    // a rate limit mid-search must not kill the research — the
+                    // next model continues with the findings and finishes.
+                    val readOnlyRan = toolsRan && ranSteps.all { st ->
+                        st.name in setOf("web_search", "web_fetch", "browser_scrape", "open_browser", "list_bots") ||
+                        listOf("list_", "get_", "search", "read", "fetch").any { st.name.contains(it) } }
+                    if (ci < cands.lastIndex && (blank || readOnlyRan) && (!toolsRan || readOnlyRan) &&
                         System.currentTimeMillis() - replyStart < deadlineMs) {
-                        ToolRun.steps.remove(id); Think29.start(id)   // fresh live step for the next model
+                        if (readOnlyRan) carryFindings = ranSteps.joinToString("\n") {
+                            "- " + it.name + " " + it.args.take(200) + " -> " + it.result.take(3500) }.take(24000)
+                        if (!readOnlyRan) ToolRun.steps.remove(id)
+                        Think29.start(id)   // fresh live step for the next model
                         Llm.noteFailure(sel); tried.add(ChatErr.step(prov, mid, e, label(cands[ci + 1])))
-                        Diag.log("candidate " + sel + " failed (" + (e.message ?: "") + "); trying " + cands[ci + 1])
+                        Diag.log("candidate " + sel + " failed (" + (e.message ?: "") + "); trying " + cands[ci + 1] + if (readOnlyRan) " with findings" else "")
                         setText("Trying another model\u2026"); continue }
                     if ((e.message ?: "").contains("timed out") && toolsRan && contHist != null) {
                         // Auto-continue (Mazhar: user ko "continue" na kehna pade):
@@ -492,8 +542,7 @@ object S {
                     Activity26.finish(c, id, "")   // keep the failed steps with the error message
                     val reasons = tried + ChatErr.reason(prov, e)
                     Diag.log("all candidates failed: " + reasons.joinToString(" | "))
-                    setText(ToolFix29.finalErrorLine(reasons,
-                        route == ToolFix29.Route.CONNECTOR || connectorNames.isNotEmpty()), true); done = true }
+                    setText(ToolFix29.finalErrorLine(reasons, needsTools), true); done = true }
                 }
             }
             streaming[c.id] = false

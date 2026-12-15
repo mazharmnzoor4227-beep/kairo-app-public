@@ -1,4 +1,4 @@
-// Lumi/Kairo token broker: one-tap OAuth for the Android app.
+// Axion token broker: one-tap OAuth for the Android app.
 // Flow: app opens /oauth/:provider/start?s=<session> in the browser -> provider authorize page ->
 // /oauth/:provider/callback -> token is held in KV for 5 minutes under the session id -> the app
 // polls /oauth/session/:s once and the entry is deleted.
@@ -19,6 +19,11 @@
 //     A GitHub App user token only reaches repositories the app is installed on, so after Connect
 //     the app checks /user/installations and offers the install page when needed.
 // Google: worker secrets GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET. KV binding: SESSIONS.
+// Slack/Figma/Asana/HubSpot/Discord: worker secrets <PROVIDER>_CLIENT_ID + <PROVIDER>_CLIENT_SECRET
+// (SLACK_, FIGMA_, ASANA_, HUBSPOT_, DISCORD_). Until both secrets of a provider are set, GET /
+// reports it configured:false and /oauth/<provider>/start says so plainly — the app shows
+// "not set up on broker yet" instead of a Connect button that cannot work. Each provider's OAuth
+// app must allow the redirect URI https://<this-worker>/oauth/<provider>/callback.
 //
 // Expiring tokens: new GitHub Apps/OAuth apps issue user tokens that expire after 8 hours, with a
 // refresh token valid 6 months. The phone never sees the client secret or the refresh token: when a
@@ -35,9 +40,46 @@ const PROVIDERS = {
   google: {
     authorize: "https://accounts.google.com/o/oauth2/v2/auth",
     token: "https://oauth2.googleapis.com/token",
-    scope: "openid email profile https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.readonly",
+    // Write scopes (2026-12-15): the agent must be able to send mail, create Drive files and
+    // add calendar events, not only read. drive.file = files the app creates/opens, not all Drive.
+    scope: "openid email profile https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events",
     id: (env) => env.GOOGLE_CLIENT_ID, secret: (env) => env.GOOGLE_CLIENT_SECRET,
     extra: { access_type: "offline", prompt: "consent" },
+  },
+  slack: {
+    authorize: "https://slack.com/oauth/v2/authorize",
+    token: "https://slack.com/api/oauth.v2.access",
+    // Bot scopes: the stored access_token is the workspace bot token the REST tools call with.
+    scope: "channels:read,channels:history,groups:read,groups:history,im:read,mpim:read,chat:write,users:read,files:read,files:write",
+    id: (env) => env.SLACK_CLIENT_ID, secret: (env) => env.SLACK_CLIENT_SECRET,
+  },
+  figma: {
+    authorize: "https://www.figma.com/oauth",
+    token: "https://api.figma.com/v1/oauth/token",
+    scope: "current_user:read file_content:read file_metadata:read file_comments:read file_comments:write projects:read",
+    id: (env) => env.FIGMA_CLIENT_ID, secret: (env) => env.FIGMA_CLIENT_SECRET,
+    basicAuth: true,
+  },
+  asana: {
+    authorize: "https://app.asana.com/-/oauth_authorize",
+    token: "https://app.asana.com/-/oauth_token",
+    scope: "openid email profile default",
+    id: (env) => env.ASANA_CLIENT_ID, secret: (env) => env.ASANA_CLIENT_SECRET,
+  },
+  hubspot: {
+    authorize: "https://app.hubspot.com/oauth/authorize",
+    token: "https://api.hubapi.com/oauth/v1/token",
+    scope: "oauth crm.objects.contacts.read crm.objects.contacts.write crm.objects.companies.read crm.objects.companies.write crm.objects.deals.read crm.objects.deals.write",
+    id: (env) => env.HUBSPOT_CLIENT_ID, secret: (env) => env.HUBSPOT_CLIENT_SECRET,
+  },
+  discord: {
+    authorize: "https://discord.com/oauth2/authorize",
+    token: "https://discord.com/api/oauth2/token",
+    // User sign-in only: identify + the servers the user is in. Reading/sending channel
+    // messages needs a bot token, which Discord does not issue through user OAuth.
+    scope: "identify guilds",
+    id: (env) => env.DISCORD_CLIENT_ID, secret: (env) => env.DISCORD_CLIENT_SECRET,
+    basicAuth: true,
   },
 };
 
@@ -72,6 +114,16 @@ async function credsFor(env, provider) {
   const p = PROVIDERS[provider];
   return p.id(env) && p.secret(env) ? { mode: "oauth", id: p.id(env), secret: p.secret(env), slug: null } : null;
 }
+// Token exchange / refresh POST. Most providers accept client_id+client_secret in the form body;
+// Figma and Discord require HTTP Basic client authentication instead (basicAuth providers).
+async function tokenPost(prov, creds, fields) {
+  const headers = { accept: "application/json", "content-type": "application/x-www-form-urlencoded" };
+  const body = new URLSearchParams(fields);
+  if (prov.basicAuth) headers.authorization = "Basic " + btoa(creds.id + ":" + creds.secret);
+  else { body.set("client_id", creds.id); body.set("client_secret", creds.secret); }
+  const r = await fetch(prov.token, { method: "POST", headers, body });
+  return r.json().catch(() => ({}));
+}
 const installUrl = (slug) => slug ? "https://github.com/apps/" + slug + "/installations/new" : null;
 
 async function storeRefresh(env, provider, accessToken, refreshToken, scope) {
@@ -94,7 +146,8 @@ export default {
           { id: "github", configured: !!gh, mode: gh ? gh.mode : null, slug: gh ? gh.slug : null,
             client_id: gh ? gh.id : null, install_url: gh ? installUrl(gh.slug) : null,
             setup_url: gh ? null : url.origin + "/github-app/setup" },
-          { id: "google", configured: !!(PROVIDERS.google.id(env) && PROVIDERS.google.secret(env)) },
+          ...["google", "slack", "figma", "asana", "hubspot", "discord"].map((id) => (
+            { id, configured: !!(PROVIDERS[id].id(env) && PROVIDERS[id].secret(env)) })),
         ],
       });
     }
@@ -107,9 +160,9 @@ export default {
       const state = crypto.randomUUID();
       await env.SESSIONS.put("ghapp:state:" + state, "1", { expirationTtl: 3600 });
       const manifest = {
-        name: env.GITHUB_APP_NAME || "Kairo by Mazhar",
+        name: env.GITHUB_APP_NAME || "Axion by Mazhar",
         url: url.origin,
-        description: "Kairo Android agent: pushes code and builds APKs on GitHub Actions for its users.",
+        description: "Axion Android agent: pushes code and builds APKs on GitHub Actions for its users.",
         redirect_url: url.origin + "/github-app/created",
         callback_urls: [url.origin + "/oauth/github/callback"],
         public: true,
@@ -126,7 +179,7 @@ export default {
         "Sign in to GitHub as the app owner, tap below, then tap \"Create GitHub App\" on GitHub. "
         + "If GitHub says the name is taken, change the name slightly on that page. "
         + "There is no client ID or secret to copy: GitHub sends them straight to this broker, which stores them privately. "
-        + "The app asks for repository contents, workflows, actions, administration, issues and pull requests, so Kairo can create repos and run APK builds.",
+        + "The app asks for repository contents, workflows, actions, administration, issues and pull requests, so Axion can create repos and run APK builds.",
         form);
     }
 
@@ -185,9 +238,7 @@ export default {
       if (entry.provider !== parts[1]) return json({ error: "no_refresh" }, 404);
       const creds = await credsFor(env, parts[1]);
       if (!creds) return json({ error: "not_configured" }, 503);
-      const r = await fetch(prov.token, { method: "POST", headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ client_id: creds.id, client_secret: creds.secret, grant_type: "refresh_token", refresh_token: entry.refresh_token }) });
-      const t = await r.json().catch(() => ({}));
+      const t = await tokenPost(prov, creds, { grant_type: "refresh_token", refresh_token: entry.refresh_token });
       if (!t.access_token) {
         if (t.error === "invalid_grant") await env.SESSIONS.delete(key);
         return json({ error: t.error || "refresh_failed" }, 401);
@@ -230,9 +281,7 @@ export default {
       await env.SESSIONS.delete("st:" + state);
       const creds = await credsFor(env, parts[1]);
       if (!creds) return page("Not set up yet", "This connector's OAuth app is not configured on the broker yet.");
-      const r = await fetch(prov.token, { method: "POST", headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ client_id: creds.id, client_secret: creds.secret, code, redirect_uri: redirect, grant_type: "authorization_code" }) });
-      const t = await r.json().catch(() => ({}));
+      const t = await tokenPost(prov, creds, { code, redirect_uri: redirect, grant_type: "authorization_code" });
       if (!t.access_token) return page("Connection failed", t.error_description || t.error || "No token returned.");
       await storeRefresh(env, parts[1], t.access_token, t.refresh_token, t.scope);
       await env.SESSIONS.put("s:" + s, JSON.stringify({ provider: parts[1], access_token: t.access_token, expires_in: t.expires_in || null, scope: t.scope || prov.scope, mode: creds.mode, install_url: installUrl(creds.slug) }), { expirationTtl: 300 });
