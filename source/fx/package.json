@@ -1,0 +1,25 @@
+{
+  "name": "kairo-fx",
+  "private": true,
+  "version": "2.7.0",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "border-beam": "file:../../libraries-dev/npm/border-beam-1.4.1.tgz",
+    "thinking-orbs": "file:../../libraries-dev/npm/thinking-orbs-0.3.2.tgz",
+    "bot-avatars": "file:../../libraries-dev/npm/bot-avatars-0.2.2.tgz",
+    "liquid-gooey": "file:../../libraries-dev/npm/liquid-gooey-0.2.2.tgz",
+    "metal-fx": "file:../../libraries-dev/npm/metal-fx-2.0.11.tgz",
+    "img-fx": "file:../../libraries-dev/npm/img-fx-0.5.1.tgz",
+    "voice-glow": "file:../../libraries-dev/npm/voice-glow-0.5.0.tgz",
+    "voice-ring": "file:../../libraries-dev/npm/voice-ring-0.2.0.tgz",
+    "distortion-waves": "file:../../libraries-dev/npm/distortion-waves-0.1.0.tgz",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0"
+  }
+}

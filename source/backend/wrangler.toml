@@ -1,0 +1,13 @@
+name = "lumi-broker"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# Public config, not secrets. GITHUB_APP_OWNER is the only GitHub account whose
+# manifest-created app this broker will store credentials for (see README).
+[vars]
+GITHUB_APP_NAME = "Kairo by Mazhar"
+GITHUB_APP_OWNER = "mazharmnzoor4227-beep"
+
+[[kv_namespaces]]
+binding = "SESSIONS"
+id = "b39e27c8f76b431c8dd4d0492fccfaa0"

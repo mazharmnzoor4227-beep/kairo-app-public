@@ -1,0 +1,210 @@
+{
+  "comment": "Representative Notion hosted-MCP (mcp.notion.com) tool schemas with every hazard the sanitizer must survive: anyOf/oneOf/allOf, $ref/$defs, const enums, integer enums, type arrays with null, additionalProperties free-form maps, boolean property schemas, empty properties, required naming a missing property, deep nesting, very long descriptions, unusual property names, tuple items.",
+  "tools": [
+    {
+      "name": "notion-search",
+      "description": "Search the user's Notion workspace and connected sources. Use this to find pages, databases and data sources by title or content before fetching or updating them. Supports semantic search over the workspace, filtering by object type and creator, and searching connected third-party sources. Results include highlights. Always search before creating a duplicate page, and fetch the full page afterwards when you need its content, properties or child blocks in detail for the task at hand.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {"type": "string", "description": "Search query."},
+          "query_type": {"type": "string", "enum": ["internal", "user"], "description": "Where to search."},
+          "data_source_url": {"type": ["string", "null"], "description": "Restrict to one data source."},
+          "page_size": {"type": "integer", "enum": [5, 10, 25, 50], "description": "Results per page."},
+          "max_highlight_length": {"type": "integer"},
+          "filters": {
+            "type": "object",
+            "properties": {
+              "created_by_user_ids": {"type": "array", "items": {"type": "string"}},
+              "created_date_range": {"$ref": "#/$defs/dateRange"},
+              "object_types": {"type": "array", "items": {"anyOf": [{"const": "page"}, {"const": "database"}, {"const": "data_source"}]}}
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": ["query", "missing_required_prop"],
+        "$defs": {
+          "dateRange": {
+            "type": "object",
+            "properties": {
+              "start_date": {"type": "string", "format": "date"},
+              "end_date": {"type": "string", "format": "date"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "notion-fetch",
+      "description": "Fetch a Notion page, database or data source by id or URL, including its properties and content.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {"id": {"type": "string", "description": "Page/database id or URL."}},
+        "required": ["id"]
+      }
+    },
+    {
+      "name": "notion-create-pages",
+      "description": "Create one or more Notion pages under a parent page or data source. Each page takes properties matching the data source schema (title is required for database pages) and Markdown content. Property values use Notion's enhanced Markdown property format. Dates use expanded properties. Relations are arrays of page URLs. Check the data source schema first with notion-fetch so property names and types match exactly, otherwise creation fails validation on the server side.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent": {
+            "anyOf": [
+              {"type": "object", "properties": {"type": {"const": "page_id"}, "page_id": {"type": "string"}}, "required": ["type", "page_id"]},
+              {"type": "object", "properties": {"type": {"const": "data_source_id"}, "data_source_id": {"type": "string"}}, "required": ["type", "data_source_id"]},
+              {"type": "object", "properties": {"type": {"const": "database_id"}, "database_id": {"type": "string"}}, "required": ["type", "database_id"]}
+            ]
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "properties": {
+                  "type": "object",
+                  "description": "Page properties by name.",
+                  "additionalProperties": {"anyOf": [{"type": "string"}, {"type": "number"}, {"type": "array", "items": {"type": "string"}}, {"type": "object"}]}
+                },
+                "content": {"type": "string"},
+                "template_id": {"type": ["string", "null"]},
+                "icon": {"oneOf": [{"type": "string"}, {"type": "object", "properties": {"emoji": {"type": "string"}}}]},
+                "cover": true,
+                "archived": false
+              },
+              "required": ["properties"]
+            }
+          }
+        },
+        "required": ["parent", "pages"]
+      }
+    },
+    {
+      "name": "notion-update-page",
+      "description": "Update a Notion page: properties, content replacements, icon, cover or archive state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {"type": "string"},
+          "command": {"type": "string", "enum": ["update_properties", "replace_content", "replace_content_range", "insert_content_after", "apply_template"]},
+          "properties": {"type": "object", "additionalProperties": {"type": "string"}},
+          "content_updates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {"old_str": {"type": "string"}, "new_str": {"type": "string"}},
+              "required": ["old_str", "new_str"]
+            }
+          },
+          "new_str": {"type": "string"},
+          "selection_with_ellipsis": {"type": "string"},
+          "is_archived": {"type": "boolean"}
+        },
+        "required": ["page_id", "command"]
+      }
+    },
+    {
+      "name": "notion-move-pages",
+      "description": "Move pages or databases under a new parent.",
+      "inputSchema": {
+        "allOf": [
+          {"type": "object", "properties": {"page_or_database_ids": {"type": "array", "items": {"type": "string"}}}, "required": ["page_or_database_ids"]},
+          {"type": "object", "properties": {"new_parent": {"$ref": "#/$defs/parent"}}, "required": ["new_parent"]}
+        ],
+        "$defs": {
+          "parent": {"type": "object", "properties": {"type": {"type": "string", "enum": ["page_id", "data_source_id", "database_id"]}, "page_id": {"type": "string"}, "data_source_id": {"type": "string"}, "database_id": {"type": "string"}}, "required": ["type"]}
+        }
+      }
+    },
+    {
+      "name": "notion-duplicate-page",
+      "description": "Duplicate a page.",
+      "inputSchema": {"type": "object", "properties": {"page_id": {"type": "string"}}, "required": ["page_id"]}
+    },
+    {
+      "name": "notion-create-database",
+      "description": "Create a database with a SQL DDL schema under a parent page.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent": {"type": "object", "properties": {"page_id": {"type": "string"}}, "required": ["page_id"]},
+          "title": {"type": "string"},
+          "description": {"type": "string"},
+          "schema": {"type": "string", "description": "CREATE TABLE DDL."}
+        },
+        "required": ["parent", "title", "schema"]
+      }
+    },
+    {
+      "name": "notion-update-data-source",
+      "description": "Update a data source schema with DDL statements.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_source_id": {"type": "string"},
+          "statements": {"type": "array", "items": [{"type": "string"}, {"type": "object"}]},
+          "title": {"type": ["string", "null"]}
+        },
+        "required": ["data_source_id", "statements"]
+      }
+    },
+    {
+      "name": "notion-create-comment",
+      "description": "Add a comment to a page or discussion.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {"type": "string"},
+          "discussion_id": {"type": "string"},
+          "rich_text": {"type": "array", "items": {"type": "object", "properties": {"type": {"const": "text"}, "text": {"type": "object", "properties": {"content": {"type": "string"}}, "required": ["content"]}}, "required": ["type", "text"]}}
+        },
+        "required": ["rich_text"]
+      }
+    },
+    {
+      "name": "notion-get-comments",
+      "description": "List comments on a page.",
+      "inputSchema": {"type": "object", "properties": {"page_id": {"type": "string"}, "discussion_id": {"type": "string"}}, "required": ["page_id"]}
+    },
+    {
+      "name": "notion-get-teams",
+      "description": "List teams in the workspace.",
+      "inputSchema": {"type": "object", "properties": {}}
+    },
+    {
+      "name": "notion-get-users",
+      "description": "List users, or fetch one user by id.",
+      "inputSchema": {"type": "object", "properties": {"user_id": {"type": "string"}}}
+    },
+    {
+      "name": "notion-create-view",
+      "description": "Create a database view.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {"type": "string"},
+          "name": {"type": "string"},
+          "type": {"type": "string", "enum": ["table", "board", "list", "calendar", "gallery", "timeline", "form", "chart", "map", "dashboard"]},
+          "filter": {"type": "object", "additionalProperties": true},
+          "sorts": {"type": "array", "prefixItems": [{"type": "object", "properties": {"property": {"type": "string"}, "direction": {"type": "string", "enum": ["ascending", "descending"]}}}]}
+        },
+        "required": ["database_id", "name", "type"]
+      }
+    },
+    {
+      "name": "notion-update-view",
+      "description": "Update a database view.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view_id": {"type": "string"},
+          "name": {"type": "string"},
+          "weird prop.name": {"type": "string"},
+          "9lives": {"type": "integer"},
+          "deep": {"type": "object", "properties": {"a": {"type": "object", "properties": {"b": {"type": "object", "properties": {"c": {"type": "object", "properties": {"d": {"type": "object", "properties": {"e": {"type": "object", "properties": {"f": {"type": "object", "properties": {"g": {"type": "string"}}}}}}}}}}}}}}}
+        },
+        "required": ["view_id"]
+      }
+    }
+  ]
+}

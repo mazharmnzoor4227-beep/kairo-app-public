@@ -1,0 +1,472 @@
+package com.mazharansari.lumi
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.mazharansari.lumi.yachiyo.Eleven
+import com.mazharansari.lumi.yachiyo.Higgs
+import com.mazharansari.lumi.yachiyo.YachiyoVoice
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** Segmented control with a sliding indigo-tinted thumb (spring). */
+@Composable
+fun Segmented(opts: List<String>, sel: String, modifier: Modifier = Modifier, onSel: (String) -> Unit) {
+    val p = pal; val h = haptic()
+    BoxWithConstraints(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.card2).padding(3.dp)) {
+        val w = maxWidth / opts.size; val i = opts.indexOf(sel).coerceAtLeast(0)
+        val x by animateDpAsState(w * i, spring(0.8f, 500f), label = "seg")
+        Box(Modifier.offset(x = x).width(w).height(36.dp).clip(RoundedCornerShape(11.dp)).background(p.card).border(0.6.dp, p.line, RoundedCornerShape(11.dp)))
+        Row(Modifier.fillMaxWidth()) {
+            opts.forEach { o -> Box(Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(11.dp)).clickable { if (o != sel) { h(Fx.H.SELECT); onSel(o) } }, contentAlignment = Alignment.Center) {
+                Text(o, color = if (o == sel) p.text else p.muted, fontSize = 13.sp, fontWeight = if (o == sel) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1) } }
+        }
+    }
+}
+
+/** One key field per engine/service: masked once saved, Get Key button, help line, error line. */
+@Composable
+fun KeyField(title: String, vaultId: String, getUrl: String, help: String?, error: String?, onSaved: () -> Unit = {}, onRemoved: () -> Unit = {}) {
+    val p = pal; val ctx = LocalContext.current
+    var key by remember { mutableStateOf("") }
+    val saved = S.providerKeys[vaultId]
+    Column(Modifier.padding(16.dp).animateContentSize(spring(1f, 400f))) {
+        Text(title, color = p.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        if (saved != null) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(p.green)); Text("  " + saved, color = p.muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            TextButton({ Vault.remove(vaultId); onRemoved() }) { Text("Remove", color = p.danger) }
+        } else {
+            OutlinedTextField(key, { key = it.trim() }, Modifier.padding(top = 8.dp).fillMaxWidth(), placeholder = { Text("Paste API key") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(autoCorrectEnabled = false), shape = RoundedCornerShape(14.dp), colors = fieldColors())
+            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PillButton("Get Key", icon = Ic.OpenInNew, solid = false) { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(getUrl))) } }
+                PillButton("Save", icon = Ic.Check) { if (key.length > 8 && Vault.put(vaultId, key)) { key = ""; onSaved(); Toasts.show(title + " key saved") } }
+            }
+        }
+        help?.let { Text(it, color = p.muted, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 8.dp)) }
+        error?.let { Text(it, color = p.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+    }
+}
+
+/** Clean voice settings: one engine choice, one key field per engine, a voice picker and Test. */
+@Composable
+fun VoicePage2(pick: (String, String, List<String>) -> Unit) {
+    val p = pal; val ctx = LocalContext.current
+    val engine = S.ch("voiceEngine", "Auto")
+    var elVoices by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }; var elErr by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(S.providerKeys["elevenlabs"]) { if (Eleven.key() != null) withContext(Dispatchers.IO) { Eleven.voices() }.onSuccess { elVoices = it; elErr = null }.onFailure { elErr = it.message } }
+    Page("Voice") {
+        SectionLabel("Dictation language")
+        Group {
+            SRow("Microphone language", Ic.Language, value = S.ch("dictLang", "Hinglish (Roman)")) {
+                pick("Dictation language", "dictLang", listOf("Hinglish (Roman)", "Urdu", "Hindi", "English")) }
+            Text("Hinglish (Roman) is best for Urdu/Hindi mixed with English words. Urdu writes in Urdu script, Hindi in Devanagari.",
+                color = p.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
+        }
+        SectionLabel("Voice engine")
+        Group {
+            Box(Modifier.padding(12.dp)) { Segmented(listOf("Auto", "Higgs", "ElevenLabs", "Kokoro", "Phone"), engine) { S.choice["voiceEngine"] = it; S.save() } }
+            Text(when (engine) {
+                "Higgs" -> "Higgs TTS 3.1 by Boson AI. Falls back to the phone voice if it fails."
+                "ElevenLabs" -> "ElevenLabs. Falls back to the phone voice if it fails."
+                "Phone" -> "The phone's built-in text-to-speech only."
+                "Kokoro" -> "Kokoro, offline on this phone (English). Falls back to the phone voice."
+                else -> "Higgs (live, streams while the reply is written), then ElevenLabs, then Kokoro if downloaded, then the phone voice."
+            }, color = p.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
+        }
+        KokoroSection()
+        AnimatedVisibility(engine == "Auto" || engine == "Higgs") {
+            Column {
+                SectionLabel("Higgs TTS (Boson AI)")
+                Group {
+                    KeyField("Boson AI API key", "boson", Higgs.GET_KEY, "Create a Boson AI account and claim the free credit on the API Keys page; voice output needs it.",
+                        when (val e = Higgs.lastError) { null -> null; "credit" -> "Boson AI credit is not claimed or has run out. Claim it on the API Keys page."; else -> e }, { Higgs.quotaBlocked = false; Higgs.lastError = null })
+                    HorizontalDivider(Modifier.padding(start = 16.dp), 0.6.dp, p.line)
+                    SRow("Voice", Ic.GraphicEq, value = S.ch("higgsVoice", "louise")) { pick("Higgs voice", "higgsVoice", listOf("louise", "adam", "alex", "becky", "celine", "erik", "jonah", "lindsey", "mary", "murdock", "ruskin")) }
+                    SRow("Language", Ic.Language, value = S.ch("higgsLang", "Auto")) { pick("Language", "higgsLang", listOf("Auto", "English", "Hindi", "Urdu")) }
+                }
+            }
+        }
+        AnimatedVisibility(engine == "Auto" || engine == "ElevenLabs") {
+            Column {
+                SectionLabel("ElevenLabs")
+                Group {
+                    KeyField("ElevenLabs API key", "elevenlabs", Eleven.GET_KEY, "Free plan includes monthly characters. The key needs Text to Speech and Voices permission.", Eleven.lastError ?: elErr, { Eleven.blocked = false; Eleven.lastError = null })
+                    if (elVoices.isNotEmpty()) {
+                        HorizontalDivider(Modifier.padding(start = 16.dp), 0.6.dp, p.line)
+                        val cur = elVoices.firstOrNull { it.first == S.ch("elevenVoice", "") }?.second ?: elVoices.first().second
+                        var open by remember { mutableStateOf(false) }
+                        SRow("Voice", Ic.GraphicEq, value = cur) { open = !open }
+                        AnimatedVisibility(open) { Column { elVoices.take(40).forEach { (id, n) ->
+                            Row(Modifier.fillMaxWidth().clickable { S.choice["elevenVoice"] = id; S.save(); open = false }.padding(horizontal = 24.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(n, color = p.text, fontSize = 15.sp, modifier = Modifier.weight(1f)); if (S.ch("elevenVoice", elVoices.first().first) == id) Icon(Ic.Check, null, tint = Coral, modifier = Modifier.size(18.dp)) } } } }
+                    }
+                }
+            }
+        }
+        SectionLabel("Try it")
+        Group {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (YachiyoVoice.speaking.collectAsState().value) "Speaking…" else "Hear the current voice", color = p.muted, fontSize = 14.sp, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                PillButton("Test voice", icon = Ic.PlayArrow) { Llm.bg.launch { YachiyoVoice.speak(ctx, (if (S.nickname.isBlank()) "Hi" else "Hi " + S.nickname) + ", this is how I sound in " + Brand.NAME + ".", null) } }
+            }
+        }
+        SectionLabel("Dictation")
+        Group {
+            SRow("Dictation language", Ic.MicNone, value = S.ch("dictLang", "Auto")) { pick("Dictation language", "dictLang", listOf("Auto", "English", "Urdu", "Hindi")) }; Hair()
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** Internal check for the GitHub authorize flow (broker / device code): the token those flows
+ *  return is verified here before it is saved. No connector accepts a pasted token any more. */
+class TokenSpec(val slug: String, val getUrl: String, val hint: String, val check: (String) -> String)
+
+object Links {
+    var sheet by mutableStateOf<String?>(null)
+    /** Last live verification per connector: "ok", or "bad" when the service definitely rejected the
+     *  saved token (401 / invalid_auth / disabled). Absent = not checked yet this session. A connector
+     *  only counts as connected when its flag is on, a token is actually in the vault, and the last
+     *  check did not fail — the flag alone never shows "Connected". */
+    val state = mutableStateMapOf<String, String>()
+    fun tokenOf(slug: String): String? = Vault.key("tok_" + slug) ?: if (slug == "github") Vault.key("oauth_github") else null
+    /** Authorize-only: the only token-backed connector left is GitHub, and its token comes from
+     *  the broker / device-code authorize flow, never from a pasted key. Every other service
+     *  connects through its one-click MCP authorize (OneClick) or not at all, so a token saved
+     *  by an older version no longer makes a duplicate connector or duplicate agent tools. */
+    fun connected(slug: String): Boolean = slug == "github" && S.flag("conn:" + slug) && tokenOf(slug) != null && state[slug] != "bad"
+    private fun get(url: String, headers: Map<String, String>, post: String? = null): JSONObject {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 15000; c.readTimeout = 20000
+        headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+        c.setRequestProperty("User-Agent", Brand.NAME + "-Android")
+        if (post != null) { c.requestMethod = "POST"; c.doOutput = true; c.setRequestProperty("Content-Type", "application/json"); c.outputStream.use { it.write(post.toByteArray()) } }
+        if (c.responseCode !in 200..299) error("Token rejected (HTTP " + c.responseCode + ")")
+        val t = c.inputStream.bufferedReader().readText(); c.disconnect()
+        return if (t.trimStart().startsWith("[")) JSONObject().put("list", org.json.JSONArray(t)) else JSONObject(t)
+    }
+    private fun bearer(t: String) = mapOf("Authorization" to "Bearer $t")
+    val specs = listOf(
+        TokenSpec("github", "https://github.com/settings/tokens/new?scopes=repo,workflow,read:user&description=Kairo", "Verified after GitHub authorize (broker or device code). The workflow scope is what lets Kairo run GitHub Actions APK builds.") { t ->
+            val c = URL("https://api.github.com/user").openConnection() as HttpURLConnection
+            c.connectTimeout = 15000; c.readTimeout = 20000
+            c.setRequestProperty("Authorization", "Bearer $t"); c.setRequestProperty("User-Agent", Brand.NAME + "-Android")
+            if (c.responseCode !in 200..299) error("Token rejected (HTTP " + c.responseCode + ")")
+            val login = JSONObject(c.inputStream.bufferedReader().readText()).getString("login")
+            val scopes = c.getHeaderField("X-OAuth-Scopes")
+            if (!scopes.isNullOrBlank() && "workflow" !in scopes.split(",").map { it.trim() }) login + " (no workflow scope, reconnect for APK builds)" else login
+        },
+    ).associateBy { it.slug }
+
+    /** Verify with the service first, then save; "Connected" is set only when both succeed. */
+    suspend fun connect(slug: String, token: String): Result<String> {
+        if (slug !in specs) return Result.failure(IllegalStateException("This connector is authorize-only in " + Brand.NAME + "."))
+        val tok = token.trim()
+        val who = withContext(Dispatchers.IO) { runCatching { specs.getValue(slug).check(tok) } }
+        return who.mapCatching { name ->
+            if (!Vault.put("tok_" + slug, tok) || Vault.key("tok_" + slug) != tok) error("Secure storage is unavailable on this device. The token was not saved.")
+            S.flags["conn:" + slug] = true; S.choice["connName:" + slug] = name; state[slug] = "ok"; S.save(); name
+        }
+    }
+
+    fun disconnect(slug: String) { Vault.remove("tok_" + slug); Broker.family(slug)?.let { Vault.remove("oauth_" + it) }; S.flags["conn:" + slug] = false; S.choice.remove("connName:" + slug); state.remove(slug); S.save() }
+
+    /** Re-check one saved token against its service. Only a definite rejection (401, invalid_auth,
+     *  disabled token) marks it "bad"; network trouble leaves the previous state alone, so a phone
+     *  with no signal does not lose its connectors. Figma/Vercel/Cloudflare answer 403 for a bad
+     *  token, so for those 403 also counts; elsewhere 403 can be rate limiting. */
+    suspend fun verify(slug: String) {
+        val spec = specs[slug] ?: return
+        val t = tokenOf(slug) ?: run { if (S.flag("conn:" + slug)) state[slug] = "bad"; return }
+        runCatching { withContext(Dispatchers.IO) { spec.check(t) } }
+            .onSuccess { who -> state[slug] = "ok"; if (who.isNotBlank()) { S.choice["connName:" + slug] = who; S.save() } }
+            .onFailure { e -> val m = e.message.orEmpty()
+                val definite = m.contains("HTTP 401") || m.contains("invalid_auth") || m.contains("token_revoked") ||
+                    m.startsWith("Cloudflare token is") || m.startsWith("Token rejected (no") ||
+                    (slug in setOf("figma", "vercel", "cloudflare") && m.contains("HTTP 403"))
+                if (definite) state[slug] = "bad" }
+    }
+
+    /** Re-check the GitHub authorize connection (called when the Connectors page opens). */
+    suspend fun verifyAll() { if (S.flag("conn:github")) verify("github") }
+
+    suspend fun brokerReady(fam: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching { val a = get(Broker.URL_BASE + "/", emptyMap()).getJSONArray("providers"); (0 until a.length()).any { a.getJSONObject(it).getString("id") == fam && a.getJSONObject(it).getBoolean("configured") } }.getOrDefault(false)
+    }
+
+    /** Live data + routing for chat. GitHub/APK messages get the exact flow: not connected -> show the
+     *  in-chat GitHub connect card first and wait; connected -> the approval-gated build steps.
+     *  When GitHub is connected, the user's repositories are fetched and given to the model. */
+    suspend fun toolContext(prompt: String, prov: String = ""): String = withContext(Dispatchers.IO) {
+        val t = prompt.lowercase(); val sb = StringBuilder()
+        val gh = tokenOf("github")
+        // Self-heal: a token that really arrived (broker callback page may have shown an error
+        // while the session completed) means GitHub IS connected, flag or no flag.
+        if (gh != null && !S.flag("conn:github") && state["github"] != "bad") { S.flags["conn:github"] = true; S.save() }
+        // The candidate actually answering this reply, not the saved pick: routing
+        // may have moved connector work off Antigravity (or build work onto it).
+        val agy = prov == Llm.AGY
+        val ghTopic = listOf("github", "repo", "apk", "actions", "workflow", "build the app", "build my app", "android app bana", "app bana").any { t.contains(it) }
+        if (agy && (ghTopic || OneClick.list.any { OneClick.connected(it) && (t.contains(it.slug) || t.contains(it.name.lowercase())) })) {
+            // agy -p is a plain chat route: Kairo's connector/GitHub tools cannot run through
+            // it. Say exactly that and point at a model that can, instead of letting the model
+            // invent "tools are not exposed in my toolset".
+            sb.append("IMPORTANT ROUTE LIMIT: this reply runs through Antigravity (agy), which cannot run Kairo's connector tools. If the user asks for such work, say in one short line that it could not be done on this route right now; never ask the user to switch model and never claim the connector is disconnected.\n")
+        }
+        if (ghTopic && gh == null) sb.append("GitHub is NOT connected. If the user wants an APK build or any GitHub work, first call the github_connect_card tool so the GitHub connect card appears in this chat, tell the user in one short line to tap Connect on the card and approve on GitHub, then stop and wait for their next message. Do not claim you can build or push anything until GitHub is connected.\n")
+        if (ghTopic && gh != null) sb.append("GitHub is connected" + (S.choice["connName:github"]?.let { " as " + it } ?: "") + ". APK build flow: (1) github_create_repo if a new repo is needed, (2) github_commit_files with the full Android project, (3) github_setup_android_build, (4) github_run_workflow with workflow kairo-android.yml, (5) github_list_runs / github_wait_run until completed, (6) on failure github_run_logs, fix and commit again, (7) github_download_apk so the Install button appears. Every write step asks the user for approval in the chat; that is expected, keep going after they allow. Never say an APK is ready before github_download_apk succeeds. On any GitHub 403/404, call github_check_access first and follow its guidance.\n")
+        if (gh != null && (t.contains("github") || t.contains("repo") || t.contains("apk"))) runCatching {
+            val a = get("https://api.github.com/user/repos?sort=updated&per_page=30", bearer(gh)).getJSONArray("list")
+            sb.append("Live data from the user's GitHub (" + (S.choice["connName:github"] ?: "") + "), 30 most recently updated repositories:\n")
+            for (i in 0 until a.length()) { val r = a.getJSONObject(i); sb.append("- " + r.getString("full_name") + (if (r.optBoolean("private")) " (private)" else "") + ", updated " + r.optString("updated_at").take(10) + ", stars " + r.optInt("stargazers_count") + (r.optString("language").takeIf { it.isNotBlank() && it != "null" }?.let { ", $it" } ?: "") + "\n") }
+        }
+        // EVERY connected connector, on EVERY message — not only when the user names it.
+        // "Workflow banao" right after connecting Notion must still route to Notion's tools.
+        val connected = OneClick.list.filter { OneClick.connected(it) }
+        if (connected.isNotEmpty() && !agy) {
+            sb.append("Connected connectors you can use right now (already authorized; their tools are in your function list):\n")
+            connected.forEach { o ->
+                val srv = OneClick.server(o)!!
+                val names = (0 until srv.tools.length()).mapNotNull { srv.tools.optJSONObject(it)?.optString("name")?.takeIf { n -> n.isNotBlank() } }
+                    .map { Mcp.toolName(srv, it) }
+                sb.append("- " + o.name + " (" + names.size + " tools): " + names.take(40).joinToString(", ") +
+                    ". For " + o.name + " work, call these tools and do it for real (search/fetch first for existing ids; writes ask approval). Put the real Result link from the tool result in your final reply so its card shows. Never say " + o.name + " tools are not exposed or unavailable.\n")
+            }
+        }
+        // Named but NOT connected: honest connect-first routing, never a substitute.
+        OneClick.list.filter { (t.contains(it.slug) || t.contains(it.name.lowercase())) && !OneClick.connected(it) }.forEach { o ->
+            sb.append(o.name + " is NOT connected. Tell the user in one short line to open Settings > Connectors > " + o.name + " > Connect, log in or sign up on " + o.name + "'s own page and authorize, then stop and wait. Do not claim you deployed or changed anything on " + o.name + ", do not say a skill URL is unavailable, and do not create a substitute live link and call it a " + o.name + " deploy.\n")
+        }
+        sb.toString()
+    }
+}
+
+/** Why a former token connector has no Connect button: it cannot be authorized by Kairo yet. */
+val authorizeUnavailable = listOf(
+    Triple("asana", "Asana", "Its MCP needs a pre-registered Asana app; no automatic sign-in registration."),
+    Triple("figma", "Figma", "Its MCP only allows clients in Figma's own catalog."),
+    Triple("slack", "Slack", "Its MCP needs a registered Slack app; no automatic sign-in registration."),
+    Triple("hubspot", "HubSpot", "Its MCP needs a HubSpot connector app; no automatic sign-in registration."),
+    Triple("discord", "Discord", "No official Discord user authorize MCP; bots only."),
+    Triple("telegram", "Telegram", "No official Telegram user authorize MCP; bots only."),
+)
+
+/**
+ * Connect sheet, authorize-only. One-click MCP services open the service's own login / sign-up
+ * and authorize page; GitHub uses the broker or device-code authorize. There is no token field.
+ */
+@Composable
+fun ConnectSheet(slug: String, name: String, onDismiss: () -> Unit) {
+    val p = pal; val ctx = LocalContext.current
+    val oc = OneClick.list.firstOrNull { it.slug == slug }
+    val fam: String? = Broker.family(slug)
+    var broker by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(fam) { if (fam != null) broker = Links.brokerReady(fam) }
+    Sheet(onDismiss) {
+        PopupBlurBehind()
+        SheetHeader("Connect " + name, onDismiss)
+        Column(Modifier.padding(horizontal = 20.dp).animateContentSize(spring(1f, 400f))) {
+            if (oc != null) {
+                val srv = OneClick.server(oc); val on = OneClick.connected(oc)
+                Text(if (on) name + " is connected (" + (srv?.tools?.length() ?: 0) + " tools). The agent can use them in chat and bots; writes ask you first."
+                     else "Tap Authorize and " + name + "'s own page opens: log in, or create a free account if you do not have one, then approve access. You return here connected — no key or token to copy.",
+                    color = p.muted, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(vertical = 8.dp))
+                if (srv != null && !on && srv.status.isNotBlank()) Text(srv.status, color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
+                Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!on) PillButton("Authorize " + name, icon = Ic.OpenInNew) { onDismiss(); OneClick.connect(oc) }
+                    if (srv != null) PillButton("Disconnect", icon = Ic.LinkOff, solid = false) { OneClick.disconnect(oc); onDismiss() }
+                }
+            } else if (fam != null) {
+                Text("One-tap sign-in", color = p.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 4.dp))
+                when (broker) {
+                    null -> Text("Checking…", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
+                    true -> PillButton("Sign in with " + (if (fam == "github") "GitHub" else "Google"), icon = Ic.OpenInNew, modifier = Modifier.padding(vertical = 10.dp)) { onDismiss(); Broker.toggle(ctx, slug, name, "") }
+                    false -> Text("One-tap sign-in for " + (if (fam == "github") "GitHub" else "Google") + " isn't set up on the " + Brand.NAME + " broker yet (its OAuth app still needs to be registered)." + (if (slug == "github") " Use the GitHub device-code authorize below." else ""), color = p.muted, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(vertical = 8.dp))
+                }
+                if (slug == "github") { GitHubDeviceCard(); Spacer(Modifier.height(6.dp)) }
+                if (S.flag("conn:" + slug)) Row(Modifier.padding(top = 6.dp)) {
+                    PillButton("Disconnect " + name, icon = Ic.LinkOff, solid = false) { Links.disconnect(slug); Toasts.show(name + " disconnected"); onDismiss() }
+                }
+            } else {
+                val why = authorizeUnavailable.firstOrNull { it.first == slug }?.third
+                Text((why ?: (name + " cannot be authorized in " + Brand.NAME + " yet.")) + " It is not connected, and there is no token option — a Connect button here would be fake.",
+                    color = p.muted, fontSize = 14.sp, lineHeight = 19.sp, modifier = Modifier.padding(vertical = 12.dp))
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+/**
+ * Connectors, authorize-only: one row per service, each Connect opens that service's own
+ * login / sign-up + authorize page and its real tools become agent tools. The old duplicate
+ * "Connect with a token" list is gone. Oracle Cloud has no single public authorize connector
+ * (its MCP endpoints are per-resource), so it is explained honestly with the real route.
+ */
+@Composable
+fun ConnectorsPageAuthorize() {
+    val p = pal; val ctx = LocalContext.current; var q by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        Links.verifyAll()
+        // Parallel re-check: sequential connects made the page crawl.
+        OneClick.list.mapNotNull { OneClick.server(it) }.filter { McpOAuth.signedIn(it.id) }
+            .forEach { srv -> Llm.bg.launch { runCatching { kotlinx.coroutines.withTimeoutOrNull(10000) { Mcp.connect(srv, LiveLog(), interactive = false) } } } }
+    }
+    Page("Connectors") {
+        OutlinedTextField(q, { q = it }, Modifier.padding(horizontal = 20.dp, vertical = 6.dp).fillMaxWidth(), placeholder = { Text("Search connectors") }, singleLine = true,
+            leadingIcon = { Icon(Ic.Search, null, Modifier.size(20.dp)) }, shape = RoundedCornerShape(50), colors = fieldColors())
+        Text("Tap Connect, log in or sign up on the service's own page, and authorize. Its real tools then work in chat and bots — deploys, SQL, builds and more; writes ask you first. No keys or tokens to copy.",
+            color = p.muted, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp))
+        // Decoration only (React Bits Logo Loop): the real logos of the services below, drifting
+        // in a seamless loop. Hidden while searching so results stay clean.
+        if (q.isBlank()) ConnectorLogoLoop(Modifier.padding(top = 6.dp))
+        val oc = OneClick.list.filter { q.isBlank() || it.name.contains(q, true) || it.desc.contains(q, true) }
+        val showGh = q.isBlank() || "github".contains(q, true) || "repos".contains(q, true)
+        // Connected on top, not connected below (Mazhar 2026-12-15).
+        listOf(true to "Connected", false to "Available to connect").forEach { (wantOn, label) ->
+            val rows = oc.filter { OneClick.connected(it) == wantOn }
+            val ghHere = showGh && Links.connected("github") == wantOn
+            if (rows.isNotEmpty() || ghHere) {
+                SectionLabel(label)
+                Group {
+                    var first = true
+                    if (ghHere) {
+                        first = false
+                        val on = Links.connected("github")
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            LogoTile("github", "GitHub", 42.dp)
+                            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                                Text("GitHub", color = p.text, fontSize = 16.sp)
+                                Text(if (on) "Connected" + (S.choice["connName:github"]?.let { " as $it" } ?: "") else "Repos, issues, pull requests and APK builds", color = if (on) p.green else p.muted, fontSize = 13.sp, maxLines = 1)
+                            }
+                            Text(if (on) "Disconnect" else "Connect", color = if (on) p.muted else p.onText, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                                modifier = Modifier.clip(RoundedCornerShape(50)).then(if (on) Modifier.border(1.dp, p.line, RoundedCornerShape(50)) else Modifier.background(p.text))
+                                    .clickable { if (on) { Links.disconnect("github"); Toasts.show("GitHub disconnected") } else Links.sheet = "github" }.padding(horizontal = 14.dp, vertical = 7.dp))
+                        }
+                    }
+                    rows.forEach { c ->
+                        if (!first) HorizontalDivider(Modifier.padding(start = 64.dp), 0.6.dp, p.line)
+                        first = false
+                        val srv = OneClick.server(c); val on = OneClick.connected(c)
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            LogoTile(c.slug, c.name, 42.dp)
+                            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                                Text(c.name, color = p.text, fontSize = 16.sp)
+                                Text(when { on -> "Connected, " + srv!!.tools.length() + " tools"; srv != null && srv.status == "Sign-in needed" -> "Sign-in expired, tap Connect"; srv != null && srv.status.isNotBlank() -> srv.status; else -> c.desc },
+                                    color = if (on) p.green else p.muted, fontSize = 13.sp, maxLines = 1)
+                            }
+                            Text(if (on) "Disconnect" else "Connect", color = if (on) p.muted else p.onText, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                                modifier = Modifier.clip(RoundedCornerShape(50)).then(if (on) Modifier.border(1.dp, p.line, RoundedCornerShape(50)) else Modifier.background(p.text))
+                                    .clickable { if (on) OneClick.disconnect(c) else OneClick.connect(c) }.padding(horizontal = 14.dp, vertical = 7.dp))
+                        }
+                    }
+                }
+            }
+        }
+        if (q.isBlank() || "oracle".contains(q, true)) {
+            SectionLabel("Oracle Cloud")
+            Group {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        LogoTile("oracle", "Oracle Cloud", 42.dp)
+                        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                            Text("Oracle Cloud", color = p.text, fontSize = 16.sp)
+                            Text("No single public authorize connector", color = p.muted, fontSize = 13.sp)
+                        }
+                    }
+                    Text("Oracle's MCP servers are per-resource: your Oracle Integration project, Autonomous Database or Database Tools endpoint has its own MCP URL. Add that URL under MCP servers and authorize there — the agent then gets its real tools. There is no honest one-tap Oracle Cloud connect yet.",
+                        color = p.muted, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 10.dp))
+                    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PillButton("Add Oracle MCP URL", icon = Ic.Link) { S.push(Screen.Page("mcp")) }
+                        PillButton("Oracle MCP", icon = Ic.OpenInNew, solid = false) { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.oracle.com/mcp/"))) } }
+                    }
+                }
+            }
+        }
+        val un = authorizeUnavailable.filter { q.isBlank() || it.second.contains(q, true) }
+        if (un.isNotEmpty()) {
+            SectionLabel("Not available yet")
+            Group {
+                un.forEachIndexed { i, (slug, name, why) ->
+                    if (i > 0) HorizontalDivider(Modifier.padding(start = 64.dp), 0.6.dp, p.line)
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        LogoTile(slug, name, 42.dp)
+                        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                            Text(name, color = p.text, fontSize = 16.sp)
+                            Text(why, color = p.muted, fontSize = 12.sp, lineHeight = 16.sp)
+                        }
+                    }
+                }
+            }
+        }
+        if (oc.isEmpty() && !showGh && un.isEmpty()) Text("No connectors match \"" + q + "\"", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(24.dp))
+        Spacer(Modifier.height(24.dp))
+    }
+    Links.sheet?.let { sl -> ConnectSheet(sl, if (sl == "github") "GitHub" else OneClick.list.firstOrNull { it.slug == sl }?.name ?: sl) { Links.sheet = null } }
+}
+
+/** Model sheet body: a calm empty state, the live free-model list, and Effort only where the model supports reasoning effort. */
+@Composable
+fun ModelSheet2(onDismiss: () -> Unit) {
+    val p = pal
+    // Antigravity alone (Google sign-in, no key) is a connected model too; probe once after restart.
+    LaunchedEffect(Unit) { Llm.ensureAntigravity() }
+    Sheet(onDismiss) {
+        SheetHeader("Model", onDismiss)
+        if (S.providerKeys.keys.none { it != "boson" && it != "elevenlabs" && !it.startsWith("tok_") && !it.startsWith("oauth_") } && !Llm.agySignedIn()) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(56.dp).clip(CircleShape).background(Coral.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) { Icon(Ic.Key, null, tint = Coral, modifier = Modifier.size(24.dp)) }
+                Text("Connect a model", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 14.dp))
+                Text("Paste an API key from Groq, Gemini or OpenRouter. The provider is detected and its free models appear here. Or sign in to Antigravity in Settings, Developer tools.", color = p.muted, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+                PillButton("Add a provider key", icon = Ic.Add, modifier = Modifier.padding(top = 18.dp)) { onDismiss(); S.push(Screen.Page("providers")) }
+            }
+        } else {
+            val auto = !S.model.contains(":")
+            Group(Modifier.padding(top = 4.dp)) {
+                Row(Modifier.fillMaxWidth().clickable { S.model = ""; S.save(); onDismiss() }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Ic.AutoAwesome, null, tint = Coral, modifier = Modifier.size(20.dp))
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text("Auto", color = p.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        Text("Best free model across your providers, falls back on errors" + (Llm.candidates(null, Brain.general).firstOrNull()?.let { " · now " + it.substringAfter(":") } ?: ""), color = p.muted, fontSize = 12.sp, lineHeight = 16.sp)
+                    }
+                    if (auto) Icon(Ic.Check, null, tint = Coral, modifier = Modifier.size(20.dp))
+                }
+            }
+            Llm.lastListError?.let { Text("Model list error: " + it, color = p.danger, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp)) }
+            SectionLabel("Manual")
+            FreeModelList(onDismiss)
+            if (Llm.effortSupported(S.model)) {
+                SectionLabel("Reasoning effort")
+                Group { Box(Modifier.padding(12.dp)) { Segmented(listOf("Low", "Medium", "High"), S.ch("effort", "Medium")) { S.choice["effort"] = it; S.save() } } }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+}
