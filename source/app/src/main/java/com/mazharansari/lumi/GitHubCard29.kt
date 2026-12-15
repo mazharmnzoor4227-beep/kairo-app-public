@@ -145,7 +145,7 @@ fun GitHubConnectCard() {
                 Row(Modifier.padding(top = 10.dp)) {
                     PillButton("Set up GitHub App", icon = Ic.OpenInNew, solid = false) { openUrl(ctx, broker!!.setupUrl!!) }
                 }
-            } else if (oneTap == false) Text("One-tap sign-in is not set up yet, so Connect shows the authorize options.", color = p.muted, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 8.dp))
+            }
             Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 PillButton(if (checking || DeviceFlow.busy) "Opening GitHub…" else "Connect GitHub", icon = Ic.OpenInNew) {
                     if (checking || DeviceFlow.busy) return@PillButton
@@ -153,15 +153,11 @@ fun GitHubConnectCard() {
                     scope.launch {
                         // Straight to GitHub's authorize page when a real route exists; the sheet
                         // (with the honest setup options) only when neither route is configured.
-                        when {
-                            Links.brokerReady("github") -> Broker.toggle(ctx, "github", "GitHub", "")
-                            DeviceFlow.clientId().isNotBlank() -> DeviceFlow.start { u -> openUrl(ctx, u) }
-                            else -> sheet = true
-                        }
+                        if (S.flag("conn:github")) { S.flags["conn:github"] = false; S.save() }
+                        Broker.toggle(ctx, "github", "GitHub", "")
                         checking = false
                     }
                 }
-                PillButton("More options", solid = false) { sheet = true }
             }
         } else {
             status?.let { st ->

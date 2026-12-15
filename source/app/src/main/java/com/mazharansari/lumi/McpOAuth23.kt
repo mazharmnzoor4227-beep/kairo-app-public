@@ -1,5 +1,9 @@
 package com.mazharansari.lumi
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
 import android.content.Intent
 import android.net.Uri
 import android.util.Base64
@@ -69,7 +73,7 @@ object McpOAuth {
         runCatching { S.app.startActivity(i) }.onFailure { S.app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
-    /** Discovers endpoints, registers Kairo as a client, and opens the sign-in page. */
+    /** Discovers endpoints, registers Axion as a client, and opens the sign-in page. */
     suspend fun begin(s: McpServer, metadata: String?, log: LiveLog): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val o = origin(s.url); val path = Uri.parse(s.url).path.orEmpty().trimEnd('/')
@@ -84,7 +88,7 @@ object McpOAuth {
             val authEp = asm.optString("authorization_endpoint").ifBlank { io + "/authorize" }
             val tokenEp = asm.optString("token_endpoint").ifBlank { io + "/token" }
             val regEp = asm.optString("registration_endpoint").ifBlank { null } ?: error("this service does not allow automatic sign-in registration, so " + Brand.NAME + " cannot authorize it yet")
-            log.add("step", "OAuth: registering Kairo as a client")
+            log.add("step", "OAuth: registering Axion as a client")
             val authMethods = asm.optJSONArray("token_endpoint_auth_methods_supported")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
             val authMethod = when { authMethods.isEmpty() || "none" in authMethods -> "none"; "client_secret_post" in authMethods -> "client_secret_post"; else -> authMethods.first() }
             var redirect = REDIRECT; var server: ServerSocket? = null
@@ -108,7 +112,7 @@ object McpOAuth {
             val challenge = b64(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()))
             val state = b64(ByteArray(18).also { rnd.nextBytes(it) })
             // Request the resource's own scopes, minus scopes that belong to another named
-            // client (Netlify advertises "claudeai" next to read/write; asking for it as Kairo
+            // client (Netlify advertises "claudeai" next to read/write; asking for it as Axion
             // breaks the authorize page) and minus dangerous account scopes. offline_access is
             // added when the server offers it, so the sign-in can refresh instead of expiring
             // (Vercel's resource metadata lists only "openid").
@@ -123,7 +127,7 @@ object McpOAuth {
             val url = authEp + (if (authEp.contains('?')) "&" else "?") + "response_type=code&client_id=" + enc(clientId) + "&redirect_uri=" + enc(redirect) +
                 "&code_challenge=" + challenge + "&code_challenge_method=S256&state=" + state + "&resource=" + enc(s.url) + (if (scopes.isNotBlank()) "&scope=" + enc(scopes) else "")
             server?.let { listen(it) }
-            log.add("info", "Opening the sign-in page. Approve access, then you return to Kairo automatically.")
+            log.add("info", "Opening the sign-in page. Approve access, then you return to Axion automatically.")
             withContext(Dispatchers.Main) { openTab(url) }
             true
         }.getOrElse { log.add("err", "Sign-in setup failed: " + (it.message ?: "error")); false }
@@ -132,7 +136,7 @@ object McpOAuth {
     private fun probe(url: String): String? {
         val c = URL(url).openConnection() as HttpURLConnection; c.connectTimeout = 10000; c.readTimeout = 12000; c.requestMethod = "POST"; c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json"); c.setRequestProperty("Accept", "application/json, text/event-stream")
-        c.outputStream.use { it.write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"Kairo\",\"version\":\"2.9\"}}}".toByteArray()) }
+        c.outputStream.use { it.write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"Axion\",\"version\":\"2.9\"}}}".toByteArray()) }
         val h = c.getHeaderField("WWW-Authenticate") ?: return null; c.disconnect()
         return Regex("resource_metadata=\"([^\"]+)\"").find(h)?.groupValues?.get(1)
     }
@@ -151,7 +155,7 @@ object McpOAuth {
                     val u = Uri.parse("http://127.0.0.1" + target)
                     val ok = u.getQueryParameter("code") != null
                     val html = "<!doctype html><meta name=viewport content='width=device-width'><meta http-equiv=refresh content='0;url=kairo://oauth/done'><body style='font-family:sans-serif;background:#1a1918;color:#eee;display:grid;place-items:center;height:90vh'><div style='text-align:center'><h2>" +
-                        (if (ok) "Connected" else "Sign-in cancelled") + "</h2><p>You can return to Kairo.</p><p><a style='color:#e8875f' href='kairo://oauth/done'>Open Kairo</a></p></div>"
+                        (if (ok) "Connected" else "Sign-in cancelled") + "</h2><p>You can return to Axion.</p><p><a style='color:#e8875f' href='kairo://oauth/done'>Open Axion</a></p></div>"
                     val b = html.toByteArray()
                     sock.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + b.size + "\r\nConnection: close\r\n\r\n").toByteArray() + b)
                     sock.close(); ss.close()
@@ -174,7 +178,7 @@ object McpOAuth {
         val raw = Vault.secret("mcppend_" + state) ?: run { Toasts.show("Sign-in expired. Try again."); return }
         Vault.setSecret("mcppend_" + state, null)
         val p = JSONObject(raw)
-        if (code == null) { Toasts.show("Sign-in cancelled" + (err?.let { ": $it" } ?: "")); return }
+        if (code == null) { OneClick.installing = null; Toasts.show("Sign-in cancelled" + (err?.let { ": $it" } ?: "")); return }
         Llm.bg.launch {
             val ok = withContext(Dispatchers.IO) { runCatching {
                 val form = "grant_type=authorization_code&code=" + enc(code) + "&redirect_uri=" + enc(p.getString("redirect")) + "&client_id=" + enc(p.getString("client_id")) +
@@ -186,7 +190,7 @@ object McpOAuth {
             if (ok) { val s = Mcp.servers.firstOrNull { it.id == p.getString("id") }
                 // Non-interactive here: if the fresh token is still refused, say so honestly
                 // instead of reopening the sign-in page in a loop.
-                if (s != null) { s.enabled = true; val log = LiveLog(); val c = Mcp.connect(s, log, interactive = false)
+                if (s != null) { s.enabled = true; s.status = "Verifying"; val log = LiveLog(); val c = Mcp.connect(s, log, interactive = false); OneClick.installing = null; if (c) s.status = s.tools.length().toString() + " tools"
                     Toasts.show(if (c) s.name + " connected (" + s.tools.length() + " tools)" else s.name + ": signed in, but tools could not be listed. " + (log.lines.lastOrNull { it.first == "err" }?.second ?: "Tap Connect to retry.")) } }
         }
     }
@@ -246,39 +250,22 @@ object McpOAuth {
  * "loop" prefers a loopback redirect; registration falls back to the other redirect form on refusal.
  * Services whose MCP has no dynamic registration (Asana, Slack, HubSpot), is catalog-only
  * (Figma), or has no official user OAuth MCP (Discord, Telegram) are deliberately NOT listed:
- * they cannot be authorized by Kairo yet, and a Connect button for them would be fake.
+ * they cannot be authorized by Axion yet, and a Connect button for them would be fake.
  */
 data class OneSvc(val slug: String, val name: String, val url: String, val desc: String, val loop: Boolean = false)
 
 object OneClick {
+    var installing by mutableStateOf<String?>(null)
+    val verified = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
     val list = listOf(
         OneSvc("notion", "Notion", "https://mcp.notion.com/mcp", "Pages, databases and search"),
-        OneSvc("linear", "Linear", "https://mcp.linear.app/mcp", "Issues, projects and cycles"),
-        OneSvc("atlassian", "Atlassian", "https://mcp.atlassian.com/v1/mcp", "Jira and Confluence"),
-        OneSvc("gitlab", "GitLab", "https://gitlab.com/api/v4/mcp", "Projects, issues and merge requests"),
-        OneSvc("sentry", "Sentry", "https://mcp.sentry.dev/mcp", "Errors and performance"),
         OneSvc("vercel", "Vercel", "https://mcp.vercel.com", "Projects, deployments and logs", loop = true),
         OneSvc("cloudflare", "Cloudflare", "https://bindings.mcp.cloudflare.com/mcp", "Workers, KV, R2 and D1", loop = true),
         OneSvc("supabase", "Supabase", "https://mcp.supabase.com/mcp", "Projects, databases and SQL"),
         OneSvc("netlify", "Netlify", "https://netlify-mcp.netlify.app/mcp", "Sites, deploys and build logs", loop = true),
-        OneSvc("trello", "Trello", "https://mcp.trello.com/v1", "Boards, lists and cards", loop = true),
-        OneSvc("neon", "Neon", "https://mcp.neon.tech/mcp", "Serverless Postgres"),
-        OneSvc("prisma", "Prisma", "https://mcp.prisma.io/mcp", "Postgres databases"),
         OneSvc("huggingface", "Hugging Face", "https://huggingface.co/mcp", "Models, datasets, Spaces and papers"),
-        OneSvc("posthog", "PostHog", "https://mcp.posthog.com/mcp", "Product analytics and flags"),
-        OneSvc("canva", "Canva", "https://mcp.canva.com/mcp", "Designs and assets"),
-        OneSvc("webflow", "Webflow", "https://mcp.webflow.com/mcp", "Sites, CMS and pages"),
-        OneSvc("wix", "Wix", "https://mcp.wix.com/mcp", "Sites, stores and bookings"),
-        OneSvc("cloudinary", "Cloudinary", "https://asset-management.mcp.cloudinary.com/sse", "Images and video assets"),
-        OneSvc("airtable", "Airtable", "https://mcp.airtable.com/mcp", "Bases and records", loop = true),
-        OneSvc("monday", "monday.com", "https://mcp.monday.com/mcp", "Boards and items", loop = true),
-        OneSvc("clickup", "ClickUp", "https://mcp.clickup.com/mcp", "Tasks and docs"),
-        OneSvc("todoist", "Todoist", "https://ai.todoist.net/mcp", "Tasks and projects"),
-        OneSvc("miro", "Miro", "https://mcp.miro.com/", "Boards and diagrams"),
-        OneSvc("intercom", "Intercom", "https://mcp.intercom.com/mcp", "Conversations and contacts", loop = true),
-        OneSvc("zapier", "Zapier", "https://mcp.zapier.com/api/mcp/mcp", "Actions across thousands of apps", loop = true),
-        OneSvc("granola", "Granola", "https://mcp.granola.ai/mcp", "Meeting notes"),
-        OneSvc("jam", "Jam", "https://mcp.jam.dev/mcp", "Bug reports and recordings"),
+        // Custom connectors (GitHub/open-source, agent ko design/docs mein behtar karte hain):
+        OneSvc("context7", "Context7", "https://mcp.context7.com/mcp", "Up-to-date library docs for the agent"),
     )
     fun loopback(url: String) = list.any { it.loop && it.url.trimEnd('/') == url.trimEnd('/') }
     fun server(o: OneSvc): McpServer? = Mcp.servers.firstOrNull { it.url.trimEnd('/') == o.url.trimEnd('/') }
@@ -288,13 +275,17 @@ object OneClick {
      *  connector to "not connected" in the system prompt while its tools were still offered,
      *  and the agent then refused the work. An actually-expired sign-in is caught by
      *  signedIn() here and by the 401 refresh/retry in the tool call path. */
-    fun connected(o: OneSvc) = server(o)?.let { it.enabled && McpOAuth.signedIn(it.id) && it.tools.length() > 0 } ?: false
+    /** Connected sirf tab jab is session mein tools/list asal pass hua ho.
+     *  Cached tools + purana token = Needs reconnect, Connected nahi. */
+    fun connected(o: OneSvc) = server(o)?.let { it.enabled && McpOAuth.signedIn(it.id) && it.tools.length() > 0 && verified[o.slug] == true } ?: false
+    fun needsReconnect(o: OneSvc) = server(o)?.let { McpOAuth.signedIn(it.id) && verified[o.slug] != true } ?: false
 
     /** Connect: create (or reuse) the MCP server entry and start the browser sign-in, where the
      *  service's own login / sign-up page and authorize screen appear. If a sign-in already
      *  exists but tools are missing or the last check failed, re-list tools first (re-authorizing
      *  only if the service refuses the stored sign-in) instead of starting over. */
     fun connect(o: OneSvc, log: LiveLog = LiveLog()) {
+        installing = o.slug
         val s = server(o) ?: McpServer("m" + System.currentTimeMillis().toString(36), o.name, o.url, if (o.url.endsWith("/sse")) "sse" else "auto").also { Mcp.servers.add(it); Mcp.save() }
         val openedAt = S.choice["ocopen:" + o.slug]?.toLongOrNull() ?: 0L
         if (s.status == "Opening sign-in" && System.currentTimeMillis() - openedAt < 120_000) return
@@ -303,11 +294,12 @@ object OneClick {
             // this page says Connected: tapping Connect re-enables it.
             s.enabled = true; Mcp.save()
             s.status = "Checking sign-in"
-            Llm.bg.launch { if (!Mcp.connect(s, log, interactive = true)) android.os.Handler(android.os.Looper.getMainLooper()).post { Toasts.show(o.name + ": " + (log.lines.lastOrNull { it.first == "err" }?.second ?: "could not list tools")) } }
+            Llm.bg.launch { val ok = Mcp.connect(s, log, interactive = true); if (ok) { s.status = s.tools.length().toString() + " tools"; installing = null } else if (!McpOAuth.signedIn(s.id)) installing = null
+                if (!ok && McpOAuth.signedIn(s.id)) android.os.Handler(android.os.Looper.getMainLooper()).post { Toasts.show(o.name + ": " + (log.lines.lastOrNull { it.first == "err" }?.second ?: "could not list tools")) } }
             return
         }
         s.status = "Opening sign-in"; S.choice["ocopen:" + o.slug] = System.currentTimeMillis().toString(); S.save()
-        Llm.bg.launch { if (!McpOAuth.begin(s, null, log)) { s.status = "Sign-in failed"; android.os.Handler(android.os.Looper.getMainLooper()).post { Toasts.show(o.name + ": " + (log.lines.lastOrNull()?.second ?: "sign-in failed")) } } }
+        Llm.bg.launch { if (!McpOAuth.begin(s, null, log)) { s.status = "Sign-in failed"; installing = null; android.os.Handler(android.os.Looper.getMainLooper()).post { Toasts.show(o.name + ": " + (log.lines.lastOrNull()?.second ?: "sign-in failed")) } } }
     }
 
     fun disconnect(o: OneSvc) {

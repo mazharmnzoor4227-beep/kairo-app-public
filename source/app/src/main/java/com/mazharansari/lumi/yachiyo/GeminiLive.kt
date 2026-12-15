@@ -44,7 +44,7 @@ class GeminiLive(private val persona: String, private val voice: String, private
             .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO"))
                 .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice)))))
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
-                (if (persona.isBlank()) "You are Kairo, a calm, warm voice assistant." else persona.take(6000)) +
+                (if (persona.isBlank()) "You are Axion, a calm, warm voice assistant." else persona.take(6000)) +
                 "\n\nYou are on a live voice call. Speak naturally in one to three short sentences unless asked for more. Reply in the language the user speaks. No lists, markdown or emoji."))))
             .put("inputAudioTranscription", JSONObject()).put("outputAudioTranscription", JSONObject())
             .put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject())))
@@ -199,7 +199,7 @@ class GeminiLive(private val persona: String, private val voice: String, private
             val rate = 16000
             val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val rec = runCatching { AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 6400)) }.getOrNull()
-            if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) { onEvent("error", "The microphone is unavailable. Allow microphone access for Kairo."); rec?.release(); return@Thread }
+            if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) { onEvent("error", "The microphone is unavailable. Allow microphone access for Axion."); rec?.release(); return@Thread }
             val aec = if (AcousticEchoCanceler.isAvailable()) runCatching { AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true } }.getOrNull() else null
             val ns = if (NoiseSuppressor.isAvailable()) runCatching { NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true } }.getOrNull() else null
             onEvent("log", "mic started, echo canceler=" + (aec != null) + ", noise suppressor=" + (ns != null))

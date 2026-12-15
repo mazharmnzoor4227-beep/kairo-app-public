@@ -42,7 +42,7 @@ object Sse {
         while (oi < order.size) {
             val i = order[oi]
             val cc = Llm.conn(url, keys[i], if (p == "ollama" && keys[i].startsWith("http")) "ollama" else p, body.toString())
-            cc.readTimeout = 20000 // headers/first token budget, not 2 minutes of silence
+            cc.readTimeout = 35000 // headers/first token budget; free models queue, 20s killed working routes
             val code = try { cc.responseCode } catch (e: java.net.SocketTimeoutException) {
                 error("Provider timed out waiting for the first token") }
             if (code in 200..299) { Llm.keyIdx[p] = i + 1; c = cc; break }
@@ -80,7 +80,7 @@ object Sse {
             c.inputStream.bufferedReader().use { rd ->
                 var gotData = false
                 while (currentCoroutineContext().isActive) {
-                    c.readTimeout = if (gotData) 60000 else 20000
+                    c.readTimeout = if (gotData) 60000 else 35000
                     val line = try { rd.readLine() } catch (e: java.net.SocketTimeoutException) {
                         if (!gotData) error("Provider timed out waiting for the first token") else throw e } ?: break
                     if (line.startsWith("data:")) gotData = true
@@ -106,7 +106,9 @@ object Sse {
                     } else {
                         val ch = o.optJSONArray("choices")?.optJSONObject(0) ?: continue
                         val dl = ch.optJSONObject("delta") ?: ch.optJSONObject("message") ?: continue
-                        if (!dl.isNull("content")) dl.optString("content").takeIf { it.isNotEmpty() }?.let { text.append(it); dirtyT = true }
+                        if (!dl.isNull("content")) { val cv = dl.opt("content")
+                            val cs = if (cv is JSONArray) (0 until cv.length()).joinToString("") { cv.optJSONObject(it)?.optString("text") ?: "" } else dl.optString("content")
+                            cs.takeIf { it.isNotEmpty() }?.let { text.append(it); dirtyT = true } }
                         for (k in listOf("reasoning_content", "reasoning")) if (dl.has(k) && !dl.isNull(k)) { val v = dl.opt(k); if (v is String && v.isNotEmpty()) { reason.append(v); dirtyR = true } }
                         dl.optJSONArray("tool_calls")?.let { tc -> dirtyC = true; for (j in 0 until tc.length()) { val t = tc.getJSONObject(j); val ix = if (t.has("index")) t.optInt("index") else j
                             val a = calls.getOrPut(ix) { arrayOf("", "", "") }; val f = t.optJSONObject("function") ?: JSONObject()
@@ -140,6 +142,13 @@ object Think29 {
         val l = list(msgId)
         val st = l.lastOrNull { it.name == "__think" && it.args == round.toString() } ?: ToolStep(System.nanoTime(), "model", "__think", round.toString()).also { l.add(it) }
         st.result = t.takeLast(6000)
+    }
+    /** Elapsed-time heartbeat while no reasoning/tool step is moving, so the
+     *  timeline never sits silent on "Thinking" for minutes. Never overwrites
+     *  real reasoning text. */
+    fun heartbeat(msgId: Long, text: String) {
+        val st = ToolRun.steps[msgId]?.lastOrNull { it.name == "__think" && it.status == "running" } ?: return
+        if (st.result.isBlank() || st.result.startsWith("Working")) st.result = text
     }
     fun done(msgId: Long) { ToolRun.steps[msgId]?.filter { it.name == "__think" && it.status == "running" }?.forEach { it.status = "done"; it.end = System.nanoTime() } }
     /** The very first step, created the moment the user sends: the chat is never blank while

@@ -40,8 +40,7 @@ object ToolFix29 {
         "github_download_apk", "github_check_access", "memory", "load_skill")
 
     /** Last-resort companions for connector tools: enough to search, read and deliver. */
-    val ESSENTIAL_TOOLS = setOf("web_search", "web_fetch", "linux_shell", "memory",
-        "load_skill", "present_file", "github_connect_card")
+    val ESSENTIAL_TOOLS = CORE_TOOLS
 
     fun isConnectorTool(t: ToolDef) = t.name.startsWith("mcp_") || t.name.startsWith("github_") ||
         t.group.startsWith("mcp:") || t.name.endsWith("_read") || t.name.endsWith("_write")
@@ -280,7 +279,7 @@ object ToolFix29 {
     fun prioritize(tools: List<ToolDef>, limit: Int): List<ToolDef> {
         if (tools.size <= limit) return tools
         val ranked = tools.withIndex().sortedWith(compareBy(
-            { if (isConnectorTool(it.value)) 0 else if (it.value.name in CORE_TOOLS) 1 else 2 },
+            { if (it.value.name in CORE_TOOLS) 0 else if (isConnectorTool(it.value)) 1 else 2 },
             { it.index }))
         val keep = ranked.take(limit).map { it.index }.toHashSet()
         return tools.filterIndexed { i, _ -> i in keep }
@@ -309,7 +308,7 @@ object ToolFix29 {
         out.add(slim(tools.filter { it.name in CORE_TOOLS || isConnectorTool(it) }, 180, 3, false))
         out.add(slim(tools.filter { it.name in ESSENTIAL_TOOLS || isConnectorTool(it) }, 140, 2, true))
         if (conn.isNotEmpty())
-            out.add(slim(tools.filter { it.name == "web_search" || isConnectorTool(it) }, 100, 2, true))
+            out.add(slim(tools.filter { it.name in CORE_TOOLS || isConnectorTool(it) }, 100, 2, true))
         return out.distinctBy { it.size.toString() + "#" + chars(it) }
             .filterIndexed { i, v -> i == 0 || v.isNotEmpty() }
     }
@@ -356,7 +355,7 @@ object ToolFix29 {
         "notion", "github", "gitlab", "vercel", "netlify", "cloudflare", "supabase",
         "database", "data source", "page banao", "page bana", "create a page", "create page",
         "workflow", "deploy", "repo", "repository", "apk", "build", "website", "web site",
-        "app banao", "app bana", "search", "dhundo", "dhoondo", "research", "download",
+        "app banao", "app bana", "search", "dhundo", "dhoondo", "research", "download", "trending", "trend", "latest", "news", "youtube", "viral", "aaj kal", "abhi kya", "current",
         "file banao", "pdf", "sheet", "calendar", "email", "issue", "pull request",
         "connect kar", "connected", "connector", "ab karo", "kar do", "kardo", "bana do",
         "banado", "create", "update karo", "add karo", "likho", "save karo")
@@ -376,7 +375,7 @@ object ToolFix29 {
         "website", "web site", "build", "deploy", "database", "workflow", "research", "report",
         "analysis", "analyse", "analyze", "plan banao", "poora", "complete", "full project",
         "script", "program", "android", "kotlin", "python", "javascript", "api", "backend",
-        "frontend", "design", "logo", "video banao", "pdf banao", "sheet banao", "automation",
+        "frontend", "design", "logo", "video banao", "pdf banao", "sheet banao", "automation", "trending", "latest", "news", "youtube", "viral",
         "notion", "github", "repo", "apk", "connector", "step by step", "detail mein", "tafseel")
     private val SMALL_WORDS = listOf("hi", "hello", "salam", "assalam", "thanks", "shukriya",
         "ok", "theek hai", "acha", "kya haal", "kaise ho", "translate", "tarjuma", "meaning",
@@ -459,11 +458,22 @@ object ToolFix29 {
 
     fun classifyRoute(text: String, connectorNames: List<String>): Route {
         val t = text.lowercase()
+        // A pure question ABOUT a thing ("Notion kya hai?", "APK ka matlab?")
+        // is chat, not connector/build work (audit: mention != work).
+        val questionOnly = (t.trimEnd().endsWith("?") ||
+            Regex("(?i)\\b(kya hai|kya hota|matlab|meaning|what is|what does|kaise kaam|explain)\\b").containsMatchIn(t)) &&
+            !Regex("(?i)\\b(banao|bana do|karo|kar do|create|deploy|push|workflow|page banao|add karo|update karo)\\b").containsMatchIn(t)
+        if (questionOnly) return Route.CHAT
         // Connector work first when a connected service is named with a workflow-ish
         // ask, so "Notion workflow banao" never lands on the build route.
         val named = connectorNames.any { it.isNotBlank() && t.contains(it.lowercase()) }
         if (t.contains("notion") || t.contains("n8n") ||
             (named && needsToolWork(t, connectorNames))) return Route.CONNECTOR
+        // GitHub/APK/deploy work must run on the tool model (github_* tools +
+        // connect card), never the plain agy build route, which cannot push,
+        // run Actions or return an APK — that felt like a demo Coder.
+        if (listOf("github", "apk", "actions build", "deploy", "repo par", "repo pe")
+                .any { t.contains(it) }) return Route.CONNECTOR
         if (BUILD_WORDS.any { t.contains(it) }) return Route.BUILD
         if (CONNECTOR_WORDS.any { t.contains(it) }) return Route.CONNECTOR
         if (classifyTask(text, needsToolWork(text, connectorNames)) == TaskSize.HEAVY) return Route.HEAVY

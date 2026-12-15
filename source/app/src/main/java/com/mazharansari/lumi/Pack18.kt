@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -213,6 +214,9 @@ fun BotCreateSheet(onDismiss: () -> Unit) {
         PopupBlurBehind()
         SheetHeader("New bot", onDismiss)
         Column(Modifier.padding(horizontal = 20.dp).imePadding()) {
+          // Fields scroll, Create button sticky at bottom — a long
+          // instruction must never push the button off screen.
+          Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) { BotAvatar(av, 80.dp, BotState.DEFAULT, mouth = true) }
             Text("Avatar", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
             BotShapes.all.indices.toList().chunked(6).forEach { row ->
@@ -229,11 +233,12 @@ fun BotCreateSheet(onDismiss: () -> Unit) {
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, placeholder = { Text("e.g. Marketing Bot") }, singleLine = true, shape = RoundedCornerShape(16.dp), colors = fieldColors())
             Spacer(Modifier.height(10.dp))
-            OutlinedTextField(instr, { instr = it }, Modifier.fillMaxWidth().heightIn(min = 110.dp), label = { Text("Instruction") }, placeholder = { Text("You are a marketing expert. Your job is...") }, shape = RoundedCornerShape(16.dp), colors = fieldColors())
+            OutlinedTextField(instr, { instr = it }, Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 170.dp), label = { Text("Instruction") }, placeholder = { Text("You are a marketing expert. Your job is...") }, shape = RoundedCornerShape(16.dp), colors = fieldColors())
             Spacer(Modifier.height(14.dp))
+          }
             Button({ val nb = Bot("b" + S.nid(), name.trim(), instr.trim().ifEmpty { "You are a helpful assistant." }, av, Brain.modelFor(name, instr)); S.bots.add(0, nb); BotBrain.provision(nb); S.save(); h(Fx.H.MEDIUM); Toasts.show(nb.name + " created · " + Brain.detect(name, instr).label + " brain"); onDismiss() },
                 Modifier.fillMaxWidth().height(50.dp), enabled = name.isNotBlank(), shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Coral, contentColor = Color.White)) { Text("Create bot", fontWeight = FontWeight.SemiBold) }
+                colors = ButtonDefaults.buttonColors(containerColor = Coral, contentColor = OnCoral)) { Text("Create bot", fontWeight = FontWeight.SemiBold) }
             TextButton({ onDismiss(); S.push(Screen.BotEdit(null)) }, Modifier.align(Alignment.CenterHorizontally)) { Text("More options", color = p.muted) }
             Spacer(Modifier.height(12.dp))
         }

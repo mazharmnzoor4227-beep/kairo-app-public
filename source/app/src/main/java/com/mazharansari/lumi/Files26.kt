@@ -110,11 +110,11 @@ object ProjectFiles {
 
 fun saveToDownloads26(ctx: Context, name: String, mime: String, bytes: ByteArray): Boolean = runCatching {
     if (Build.VERSION.SDK_INT >= 29) {
-        val v = ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, name); put(MediaStore.Downloads.MIME_TYPE, mime); put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Kairo") }
+        val v = ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, name); put(MediaStore.Downloads.MIME_TYPE, mime); put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Axion") }
         val u = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: error("no uri")
         ctx.contentResolver.openOutputStream(u)!!.use { it.write(bytes) }
     } else {
-        val d = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Kairo").apply { mkdirs() }; File(d, name).writeBytes(bytes)
+        val d = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Axion").apply { mkdirs() }; File(d, name).writeBytes(bytes)
     }
     true
 }.getOrDefault(false)
@@ -150,27 +150,27 @@ private fun shareUri26(ctx: Context, f: File) {
     ctx.startActivity(Intent.createChooser(i, "Share " + f.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
 }
 
-/** Streaming save of an on-disk file into Downloads/Kairo (never loads the whole file into memory). Call off the main thread. */
+/** Streaming save of an on-disk file into Downloads/Axion (never loads the whole file into memory). Call off the main thread. */
 fun saveFileToDownloads26(ctx: Context, src: File): Boolean = runCatching {
     if (!src.isFile) return false
     if (Build.VERSION.SDK_INT >= 29) {
-        val v = ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, src.name); put(MediaStore.Downloads.MIME_TYPE, mime26(src.name)); put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Kairo") }
+        val v = ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, src.name); put(MediaStore.Downloads.MIME_TYPE, mime26(src.name)); put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Axion") }
         val u = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: error("no uri")
         ctx.contentResolver.openOutputStream(u)!!.use { out -> src.inputStream().use { it.copyTo(out) } }
     } else {
-        val d = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Kairo").apply { mkdirs() }
+        val d = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Axion").apply { mkdirs() }
         src.inputStream().use { input -> File(d, src.name).outputStream().use { input.copyTo(it) } }
     }
     true
 }.getOrDefault(false)
 
-/** Saves a video into the phone gallery (Movies/Kairo) so it shows in Gallery/Photos and can be sent from there. Call off the main thread. */
+/** Saves a video into the phone gallery (Movies/Axion) so it shows in Gallery/Photos and can be sent from there. Call off the main thread. */
 fun saveVideoToGallery26(ctx: Context, src: File): Boolean = runCatching {
     if (!src.isFile) return false
     if (Build.VERSION.SDK_INT >= 29) {
         val v = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, src.name); put(MediaStore.Video.Media.MIME_TYPE, mime26(src.name))
-            put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Kairo"); put(MediaStore.Video.Media.IS_PENDING, 1)
+            put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Axion"); put(MediaStore.Video.Media.IS_PENDING, 1)
         }
         val u = ctx.contentResolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v) ?: error("no uri")
         try {
@@ -178,7 +178,7 @@ fun saveVideoToGallery26(ctx: Context, src: File): Boolean = runCatching {
             ctx.contentResolver.update(u, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
         } catch (e: Exception) { runCatching { ctx.contentResolver.delete(u, null, null) }; throw e }
     } else {
-        val d = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Kairo").apply { mkdirs() }
+        val d = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Axion").apply { mkdirs() }
         val out = File(d, src.name)
         src.inputStream().use { input -> out.outputStream().use { input.copyTo(it) } }
         MediaScannerConnection.scanFile(ctx, arrayOf(out.path), arrayOf(mime26(src.name)), null)
@@ -204,7 +204,7 @@ fun zipProject26(ctx: Context, root: File, name: String) {
     val bo = ByteArrayOutputStream()
     ZipOutputStream(bo).use { z -> root.walkTopDown().filter { it.isFile && !it.path.contains("/node_modules/") && !it.path.contains("/.git/") }.forEach { f -> z.putNextEntry(ZipEntry(name + "/" + f.relativeTo(root).path)); z.write(f.readBytes()); z.closeEntry() } }
     val bytes = bo.toByteArray(); val fn = key26(name) + ".zip"
-    Toasts.show(if (saveToDownloads26(ctx, fn, "application/zip", bytes)) "Saved to Downloads/Kairo/" + fn else "Could not save the ZIP")
+    Toasts.show(if (saveToDownloads26(ctx, fn, "application/zip", bytes)) "Saved to Downloads/Axion/" + fn else "Could not save the ZIP")
     shareBytes26(ctx, fn, bytes)
 }
 private fun key26(n: String) = ProjectMeta.key(n)
@@ -272,7 +272,7 @@ fun VideoFileCard26(f: File) {
                     if (busy.isEmpty()) { busy = "share"; scope.launch { val ok = withContext(Dispatchers.IO) { shareFile26(ctx, f) }; busy = ""; if (!ok) Toasts.show("Could not share this video") } } }
                 PillButton(if (busy == "save") "Saving…" else "Save", icon = Ic.Download, solid = false, modifier = Modifier.weight(1f)) {
                     if (busy.isEmpty()) { busy = "save"; scope.launch { val ok = withContext(Dispatchers.IO) { saveVideoToGallery26(ctx, f) }; busy = ""
-                        Toasts.show(if (ok) "Saved to gallery (Movies/Kairo)" else "Could not save. Try Downloads from Files.") } } }
+                        Toasts.show(if (ok) "Saved to gallery (Movies/Axion)" else "Could not save. Try Downloads from Files.") } } }
             }
         }
     }
@@ -324,7 +324,7 @@ fun ShareSaveRow26(f: File, openLabel: String = "Open") {
             if (busy.isEmpty()) { busy = "share"; scope.launch { val ok = withContext(Dispatchers.IO) { shareFile26(ctx, f) }; busy = ""; if (!ok) Toasts.show("Could not share this file") } } }
         PillButton(if (busy == "save") "Saving…" else "Save", icon = Ic.Download, solid = false, modifier = Modifier.weight(1f)) {
             if (busy.isEmpty()) { busy = "save"; scope.launch { val ok = withContext(Dispatchers.IO) { saveFileToDownloads26(ctx, f) }; busy = ""
-                Toasts.show(if (ok) "Saved to Downloads/Kairo/" + f.name else "Could not save the file") } } }
+                Toasts.show(if (ok) "Saved to Downloads/Axion/" + f.name else "Could not save the file") } } }
     }
 }
 
@@ -533,10 +533,10 @@ private fun FileViewer26(root: File, rel: String) {
                 if (busy.isEmpty()) { busy = "share"; scope.launch { val ok = withContext(Dispatchers.IO) { shareFile26(ctx, f) }; busy = ""; if (!ok) Toasts.show("Could not share this file") } } }
             if (isVid) PillButton(if (busy == "gallery") "Saving…" else "Save to gallery", solid = false) {
                 if (busy.isEmpty()) { busy = "gallery"; scope.launch { val ok = withContext(Dispatchers.IO) { saveVideoToGallery26(ctx, f) }; busy = ""
-                    Toasts.show(if (ok) "Saved to gallery (Movies/Kairo)" else "Could not save to gallery") } } }
+                    Toasts.show(if (ok) "Saved to gallery (Movies/Axion)" else "Could not save to gallery") } } }
             PillButton(if (busy == "dl") "Saving…" else "Downloads", solid = false) {
                 if (busy.isEmpty()) { busy = "dl"; scope.launch { val ok = withContext(Dispatchers.IO) { saveFileToDownloads26(ctx, f) }; busy = ""
-                    Toasts.show(if (ok) "Saved to Downloads/Kairo/" + f.name else "Could not save the file") } } }
+                    Toasts.show(if (ok) "Saved to Downloads/Axion/" + f.name else "Could not save the file") } } }
         }
         when {
             isPdf -> if (f.isFile) PdfViewer26(f, Modifier.weight(1f))

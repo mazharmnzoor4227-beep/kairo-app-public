@@ -37,9 +37,9 @@ object Llm {
     val cache = mutableStateListOf<FreeModel>()
     val bg = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    /** Antigravity (agy CLI) as a chat provider: no API key, Google sign-in inside Kairo Linux.
+    /** Antigravity (agy CLI) as a chat provider: no API key, Google sign-in inside Axion Linux.
      *  Selection is "antigravity:antigravity"; replies come from `agy -p` all at once (no streaming)
-     *  and Kairo's own tool/agent loop does not run on this route (see ToolRun.supports). */
+     *  and Axion's own tool/agent loop does not run on this route (see ToolRun.supports). */
     const val AGY = "antigravity"
     const val AGY_SEL = "antigravity:antigravity"
     fun agySignedIn() = Antigravity.signedIn == true
@@ -132,6 +132,45 @@ object Llm {
     }
     /** Every model the picker can show right now: live cache first, known fallback
      *  for any connected provider the live list missed. Never empty when connected. */
+    // Sirf test-shuda model: asal chhota jawab aaye tab hi picker mein dikhe.
+    val testedOk = mutableStateListOf<String>()
+    var probing by mutableStateOf(false)
+    private fun loadTested() {
+        val now = System.currentTimeMillis()
+        (S.choice["testedModels"] ?: "").split(";").forEach { e ->
+            val parts = e.split("=")
+            if (parts.size == 2 && now - (parts[1].toLongOrNull() ?: 0) < 6 * 3600_000L &&
+                parts[0] !in testedOk) testedOk.add(parts[0])
+        }
+    }
+    suspend fun probeModels() {
+        loadTested()
+        if (probing) return
+        probing = true
+        try {
+            val now = System.currentTimeMillis()
+            val fresh = (S.choice["testedModels"] ?: "").split(";")
+                .mapNotNull { e -> e.split("=").takeIf { it.size == 2 } }
+                .filter { now - (it[1].toLongOrNull() ?: 0) < 6 * 3600_000L }
+                .associate { it[0] to it[1] }.toMutableMap()
+            val todo = pickerModels().groupBy { it.provider }
+                .flatMap { (_, l) -> l.sortedByDescending { ToolFix29.modelTier(it.id) }.take(8) }
+                .filter { (it.provider + ":" + it.id) !in fresh }
+            for (m in todo) {
+                val sel = m.provider + ":" + m.id
+                val ok = runCatching {
+                    kotlinx.coroutines.withTimeoutOrNull(25000) {
+                        stream(m.provider, m.id, "Reply with exactly: OK",
+                            listOf("user" to "OK?"), fast = true) {}.isNotBlank()
+                    } == true
+                }.getOrDefault(false)
+                if (ok) { if (sel !in testedOk) testedOk.add(sel); fresh[sel] = now.toString() }
+                else { testedOk.remove(sel); fresh.remove(sel) }
+                S.choice["testedModels"] = fresh.entries.joinToString(";") { it.key + "=" + it.value }
+                S.save()
+            }
+        } finally { probing = false }
+    }
     fun pickerModels(): List<FreeModel> {
         val out = LinkedHashMap<String, FreeModel>()
         cache.forEach { out[it.provider + ":" + it.id] = it }
@@ -243,6 +282,24 @@ object Llm {
     val DEFAULTS = mapOf("antigravity" to "antigravity", "groq" to "openai/gpt-oss-120b", "gemini" to "gemini-2.5-flash", "openrouter" to "meta-llama/llama-3.3-70b-instruct:free", "cerebras" to "llama-3.3-70b",
         "mistral" to "mistral-small-latest", "openai" to "gpt-4o-mini", "anthropic" to "claude-3-5-haiku-latest", "xai" to "grok-3-mini", "deepseek" to "deepseek-chat", "together" to "meta-llama/Llama-3.3-70B-Instruct-Turbo-Free", "cohere" to "command-r", "perplexity" to "sonar")
     var lastListError: String? = null
+    /** Honest provider state (Mazhar 2026-12-15): a saved key is NOT "Connected"
+     *  until the provider itself accepts it on a fresh check. id -> checking /
+     *  verified / rejected / unreachable. */
+    val keyState = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    suspend fun verifySaved() {
+        val ids = connected().filter { it != AGY }
+        kotlinx.coroutines.coroutineScope {
+            ids.map { id -> async {
+                if (keyState[id] == "checking") return@async
+                keyState[id] = "checking"
+                val k = Vault.keys(id).firstOrNull() ?: run { keyState.remove(id); return@async }
+                verify(id, if (id == "ollama") "" else k, if (id == "ollama") k else (Vault.base(id) ?: ""))
+                    .onSuccess { models -> keyState[id] = "verified"; if (models.isNotEmpty()) put(id, models) }
+                    .onFailure { e -> keyState[id] =
+                        if ((e.message ?: "").contains("rejected")) "rejected" else "unreachable" }
+            } }.forEach { it.await() }
+        }
+    }
     /** Providers that can answer: a known base URL (or a saved custom base URL) and at least one saved key, main or extra account.
      *  Antigravity counts only while agy itself reports signed in; an old saved "antigravity" key never counts. */
     fun connected(): List<String> {
@@ -267,7 +324,7 @@ object Llm {
      * list did. Ordering follows the task: heavy work starts on a big model, a small
      * ask on a small/fast one (ToolFix29.orderPool); a manual pick stays first.
      * Antigravity: connector/tool work routes to a tool-capable model automatically
-     * (agy -p cannot run Kairo tools), plain chat keeps agy first, and either way a
+     * (agy -p cannot run Axion tools), plain chat keeps agy first, and either way a
      * failure falls through to the next model instead of stopping.
      */
     fun candidates(manual: String?, role: Brain.BotRole, taskText: String = "",
@@ -275,6 +332,9 @@ object Llm {
                    route: ToolFix29.Route = ToolFix29.Route.CHAT, needsVision: Boolean = false): List<String> {
         val con = connected()
         val manualSel = manual?.takeIf { it.substringBefore(":") in con }?.let { live(it) }
+        // Mazhar 2026-12-15: choose kiya hua model hi chale — manual pick par
+        // koi doosra provider/model jawab nahi dega, fail ho to wahi error dikhe.
+        if (manualSel != null) return listOf(manualSel)
         val agyManual = manualSel != null && manualSel.substringBefore(":") == AGY
         val pool = LinkedHashSet<String>()
         // Vision work (image/video/PDF): vision-capable models first, from the live
@@ -318,7 +378,7 @@ object Llm {
         if ("groq" in con) pool.add("groq:openai/gpt-oss-20b")
         // Mazhar's routing spec, main chat and bots alike. The manual/bot model stays
         // in the pool as a fallback, but the route decides who goes first:
-        //  BUILD     -> Antigravity first (it builds in Kairo Linux /projects), then
+        //  BUILD     -> Antigravity first (it builds in Axion Linux /projects), then
         //               heavy tool models if agy is unavailable or fails.
         //  CONNECTOR -> heavy tool model first (Notion/n8n tools really run there),
         //               Antigravity last as the other route.
@@ -337,7 +397,8 @@ object Llm {
         val ordered0 = ToolFix29.orderPool(poolList, size,
             first = if (route != ToolFix29.Route.BUILD &&
                 manualSel != null && !agyManual) manualInPool else null)
-        val ordered1 = ordered0.filter { !cooling(it) } + ordered0.filter { cooling(it) }
+        val orderedT = ordered0.filter { it in testedOk } + ordered0.filter { it !in testedOk }
+        val ordered1 = orderedT.filter { !cooling(it) } + orderedT.filter { cooling(it) }
         val ordered = if (needsVision)
             ordered1.filter { Attach.vision(it.substringAfter(":")) } +
                 ordered1.filter { !Attach.vision(it.substringAfter(":")) }
@@ -355,10 +416,17 @@ object Llm {
                 else if (agyAvailable) listOf(AGY_SEL) else withManual
             ToolFix29.Route.HEAVY, ToolFix29.Route.CHAT -> when {
                 needsVision && agyAvailable -> withManual + AGY_SEL
-                agyManual && route == ToolFix29.Route.CHAT ->
+                agyManual && route == ToolFix29.Route.CHAT &&
+                    !(size == ToolFix29.TaskSize.SMALL && withManual.isNotEmpty()) ->
                     listOf(AGY_SEL) + withManual
+                // "hi" must not wait on one-shot agy when a fast model is connected.
+                agyManual && route == ToolFix29.Route.CHAT && withManual.isNotEmpty() ->
+                    withManual + AGY_SEL
                 withManual.isEmpty() && agyAvailable -> listOf(AGY_SEL)
-                route == ToolFix29.Route.HEAVY && agyAvailable -> withManual + AGY_SEL
+                route == ToolFix29.Route.HEAVY && agyAvailable -> withManual.take(2) + AGY_SEL + withManual.drop(2)
+                // Signed-in Antigravity is a real reply route, never last-after-8:
+                // dead/slow keys must not eat the whole deadline before agy is tried.
+                agyAvailable && withManual.isNotEmpty() -> withManual.take(2) + AGY_SEL + withManual.drop(2)
                 else -> withManual
             }
         }
@@ -408,19 +476,19 @@ object Llm {
                        buildProject: String? = null, fast: Boolean = false, onDelta: (String) -> Unit): String {
         if (p == AGY) {
             // agy -p has no token streaming here: the whole real reply is delivered in one onDelta.
-            // It also cannot run Kairo's connector/GitHub tools: say so in the system prompt so
+            // It also cannot run Axion's connector/GitHub tools: say so in the system prompt so
             // the reply gives the real reason and the fix (switch model), never a vague
             // "tools are not exposed in my toolset" for a connector that IS connected.
             val conn = OneClick.list.filter { OneClick.connected(it) }.map { it.name } +
                 (if (GitAgent.token() != null) listOf("GitHub") else emptyList())
             val sys = if (conn.isEmpty() || buildProject != null) system else system +
-                "\n\nROUTE LIMIT: You are answering through Antigravity (agy), a plain chat route. Kairo's agent tools do NOT run here, so you cannot use the user's connected connectors (" +
+                "\n\nROUTE LIMIT: You are answering through Antigravity (agy), a plain chat route. Axion's agent tools do NOT run here, so you cannot use the user's connected connectors (" +
                 conn.joinToString(", ") + ") in this reply, even though they are connected and authorized. If the user asks for work in one of them, do not claim their tools are missing or not exposed, do not pretend you did it, and never ask the user to switch model. Say in one short line, in the user's language, that this could not be done on this route right now. Then stop."
-            // Build route: agy is itself a coding agent in Kairo Linux. It works in
+            // Build route: agy is itself a coding agent in Axion Linux. It works in
             // /projects/<slug> (shared with the app, so preview/artifacts see the
             // files) and must report the real paths it created.
             val buildSys = if (buildProject == null) sys else sys +
-                "\n\nBUILD TASK: You are Antigravity building this for the user inside Kairo Linux. " +
+                "\n\nBUILD TASK: You are Antigravity building this for the user inside Axion Linux. " +
                 "Work ONLY inside /projects/" + buildProject + " (create it if needed). Create the real, complete, working files there yourself with your tools — do not just describe code in chat. " +
                 "Never delete or modify anything outside that folder, never read or print secrets/keys. " +
                 "Skills are in .agents/skills inside the project: load and follow the relevant ones (frontend-design, anti-slop, pre-delivery-gate, hyperframes-motion for motion/video). " +
@@ -499,7 +567,7 @@ object Llm {
                 val url = "https://generativelanguage.googleapis.com/v1beta/models/" +
                     model.removePrefix("models/") + ":streamGenerateContent?alt=sse"
                 val c = conn(url, keys[i], "gemini", body.toString())
-                c.readTimeout = if (fast) 12000 else 20000
+                c.readTimeout = if (fast) 20000 else 35000
                 val code = try { c.responseCode } catch (e: java.net.SocketTimeoutException) {
                     lastErr = "Gemini timed out waiting for the first token"; continue }
                 if (code !in 200..299) {
@@ -514,7 +582,7 @@ object Llm {
                     c.inputStream.bufferedReader().use { rd ->
                         var gotData = false
                         while (true) {
-                            c.readTimeout = if (gotData) 60000 else if (fast) 12000 else 20000
+                            c.readTimeout = if (gotData) 60000 else if (fast) 20000 else 35000
                             val line = try { rd.readLine() } catch (e: java.net.SocketTimeoutException) {
                                 if (!gotData) { lastErr = "Gemini timed out waiting for the first token"; break } else throw e } ?: break
                             if (line.startsWith("data:")) gotData = true
@@ -740,7 +808,7 @@ fun MemoryPage() {
 @Composable
 fun FreeModelList(onPicked: () -> Unit) {
     val p = pal; var loading by remember { mutableStateOf(false) }; var errs by remember { mutableStateOf<List<String>>(emptyList()) }
-    LaunchedEffect(S.providerKeys.size, Llm.connected().size) { if (Llm.connected().isNotEmpty()) { loading = true; errs = Llm.refreshAll(); loading = false } }
+    LaunchedEffect(S.providerKeys.size, Llm.connected().size) { if (Llm.connected().isNotEmpty()) { loading = true; errs = Llm.refreshAll(); loading = false; Llm.probeModels() } }
     LaunchedEffect(Unit) { Llm.ensureAntigravity() }
     if (Llm.connected().isEmpty() && !Antigravity.installed()) {
         Group {
@@ -763,7 +831,10 @@ fun FreeModelList(onPicked: () -> Unit) {
         }
     }
     if (loading && Llm.cache.isEmpty()) Skeleton(4, Modifier.padding(20.dp))
-    Llm.pickerModels().groupBy { it.provider }.forEach { (prov, l) ->
+    if (Llm.probing) Text("Models test ho rahe hain — sirf wahi dikhenge jin se asal jawab aaya…",
+        color = p.muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp))
+    Llm.pickerModels().filter { (it.provider + ":" + it.id) in Llm.testedOk || S.model == it.provider + ":" + it.id }
+        .groupBy { it.provider }.forEach { (prov, l) ->
         SectionLabel((S.providers.firstOrNull { it.id == prov }?.name ?: prov) + if (l.any { it.paid }) " · paid (your key)" else " · free")
         Group {
             l.take(40).forEachIndexed { i, m ->
@@ -772,7 +843,7 @@ fun FreeModelList(onPicked: () -> Unit) {
                 Row(Modifier.fillMaxWidth().clickable { S.model = id; S.save(); onPicked() }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(m.name, color = p.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text(m.id + (if (m.ctx > 0) " · " + (m.ctx / 1000) + "k context" else ""), color = p.muted, fontSize = 12.sp)
+                        Text(m.id + (if (m.ctx > 0) " · " + (m.ctx / 1000) + "k context" else "") + " · ✓ tested, jawab aaya", color = p.green, fontSize = 12.sp)
                     }
                     if (S.model == id) Icon(Ic.Check, "Selected", tint = Coral)
                 }

@@ -57,7 +57,7 @@ object GitAgent {
             // Contents/Workflows/Actions permission), not that GitHub is disconnected.
             val hint = when (code) {
                 401 -> " The GitHub sign-in token was rejected or expired; reconnect GitHub from the connect card."
-                403, 404 -> " This usually means the Kairo GitHub App is not installed on this repository, or its permissions (Contents, Workflows, Actions, Administration) do not cover this. Call github_check_access, then tell the user to install the app on All repositories from the GitHub card and retry. Do not say GitHub is disconnected."
+                403, 404 -> " This usually means the Axion GitHub App is not installed on this repository, or its permissions (Contents, Workflows, Actions, Administration) do not cover this. Call github_check_access, then tell the user to install the app on All repositories from the GitHub card and retry. Do not say GitHub is disconnected."
                 422 -> " GitHub refused the request as invalid (for a workflow dispatch: the workflow file must be on the default branch and declare workflow_dispatch; for a repo: the name may already exist)."
                 else -> ""
             }
@@ -106,7 +106,7 @@ object GitAgent {
         return "Result link: https://github.com/$repo/commit/$cs\nCommitted " + files.length() + " files to $repo@$branch (" + cs.take(7) + ")"
     }
 
-    val WORKFLOW = "name: Kairo Android build\non:\n  workflow_dispatch:\n  push:\n    branches: [main]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-java@v4\n        with:\n          distribution: temurin\n          java-version: '17'\n      - uses: gradle/actions/setup-gradle@v4\n      - run: if [ -f gradle/wrapper/gradle-wrapper.jar ] && [ -f ./gradlew ]; then chmod +x ./gradlew && ./gradlew assembleDebug --stacktrace; else gradle assembleDebug --stacktrace; fi\n      - uses: actions/upload-artifact@v4\n        with:\n          name: apk\n          path: '**/build/outputs/apk/**/*.apk'\n          if-no-files-found: error\n"
+    val WORKFLOW = "name: Axion Android build\non:\n  workflow_dispatch:\n  push:\n    branches: [main]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-java@v4\n        with:\n          distribution: temurin\n          java-version: '17'\n      - uses: gradle/actions/setup-gradle@v4\n      - run: if [ -f gradle/wrapper/gradle-wrapper.jar ] && [ -f ./gradlew ]; then chmod +x ./gradlew && ./gradlew assembleDebug --stacktrace; else gradle assembleDebug --stacktrace; fi\n      - uses: actions/upload-artifact@v4\n        with:\n          name: apk\n          path: '**/build/outputs/apk/**/*.apk'\n          if-no-files-found: error\n"
 
     private fun sc(vararg p: PS, req: List<String> = p.map { it.first }) = ToolRun.schema(*p, required = req)
 
@@ -123,12 +123,12 @@ object GitAgent {
         }
         if (token() == null) return listOf(card)
         return listOf(card) + listOf(
-            ToolDef("github_check_access", "Check what the connected GitHub sign-in can actually reach: account, token scopes, and whether the Kairo GitHub App is installed on the user's repositories. Call this FIRST when any github_* tool fails with 403/404, before telling the user anything is disconnected.", sc(), g) {
+            ToolDef("github_check_access", "Check what the connected GitHub sign-in can actually reach: account, token scopes, and whether the Axion GitHub App is installed on the user's repositories. Call this FIRST when any github_* tool fails with 403/404, before telling the user anything is disconnected.", sc(), g) {
                 val sb = StringBuilder()
                 val me = JSONObject(api("GET", "/user")); sb.append("Connected as " + me.optString("login") + "\n")
                 val installs = runCatching { JSONObject(api("GET", "/user/installations?per_page=100")).optJSONArray("installations") }.getOrNull()
                 if (installs == null) sb.append("App installations could not be listed with this token type (a classic token/PAT reaches repos by its scopes: repo + workflow needed).\n")
-                else if (installs.length() == 0) sb.append("The Kairo GitHub App is NOT installed on any repository yet, so repo writes, commits and Actions will fail with 403/404. Tell the user: tap Connect card / Install on my repos, choose All repositories, then retry. Show the card with github_connect_card.\n")
+                else if (installs.length() == 0) sb.append("The Axion GitHub App is NOT installed on any repository yet, so repo writes, commits and Actions will fail with 403/404. Tell the user: tap Connect card / Install on my repos, choose All repositories, then retry. Show the card with github_connect_card.\n")
                 else {
                     sb.append("GitHub App installations:\n")
                     for (i in 0 until installs.length()) { val ins = installs.getJSONObject(i)
@@ -153,7 +153,7 @@ object GitAgent {
             ToolDef("github_create_pr", "Open a pull request.", sc("repo" to "str:owner/name or name", "head" to "str:Branch with changes", "base" to "str:Target branch", "title" to "str:Title", "body" to "str:Description", req = listOf("repo", "head", "base", "title")), g, "ask") { a -> JSONObject(api("POST", "/repos/" + full(a.getString("repo")) + "/pulls", JSONObject().put("head", a.getString("head")).put("base", a.getString("base")).put("title", a.getString("title")).put("body", a.optString("body")))).getString("html_url") },
             ToolDef("github_create_issue", "Create an issue.", sc("repo" to "str:owner/name or name", "title" to "str:Title", "body" to "str:Body", req = listOf("repo", "title")), g, "ask") { a -> JSONObject(api("POST", "/repos/" + full(a.getString("repo")) + "/issues", JSONObject().put("title", a.getString("title")).put("body", a.optString("body")))).getString("html_url") },
             ToolDef("github_list_issues", "List open issues and pull requests.", sc("repo" to "str:owner/name or name"), g) { a -> val x = JSONArray(api("GET", "/repos/" + full(a.getString("repo")) + "/issues?per_page=30")); (0 until x.length()).joinToString("\n") { x.getJSONObject(it).let { i -> "#" + i.getInt("number") + " " + i.getString("title") + (if (i.has("pull_request")) " (PR)" else "") } }.ifBlank { "No open issues." } },
-            ToolDef("github_setup_android_build", "Add a GitHub Actions workflow (kairo-android.yml) that builds a debug APK for the Android Gradle project in the repo.", sc("repo" to "str:owner/name or name"), g, "ask") { a -> commit(a.getString("repo"), null, "Add Kairo Android build workflow", JSONArray().put(JSONObject().put("path", ".github/workflows/kairo-android.yml").put("content", WORKFLOW))) },
+            ToolDef("github_setup_android_build", "Add a GitHub Actions workflow (kairo-android.yml) that builds a debug APK for the Android Gradle project in the repo.", sc("repo" to "str:owner/name or name"), g, "ask") { a -> commit(a.getString("repo"), null, "Add Axion Android build workflow", JSONArray().put(JSONObject().put("path", ".github/workflows/kairo-android.yml").put("content", WORKFLOW))) },
             ToolDef("github_run_workflow", "Trigger a workflow_dispatch run.", sc("repo" to "str:owner/name or name", "workflow" to "str:Workflow file name, e.g. kairo-android.yml", "ref" to "str:Branch (default branch if empty)", req = listOf("repo", "workflow")), g, "ask") { a -> val r = full(a.getString("repo")); val ref = a.optString("ref").ifBlank { defBranch(r) }
                 api("POST", "/repos/$r/actions/workflows/" + a.getString("workflow") + "/dispatches", JSONObject().put("ref", ref)); "Result link: https://github.com/$r/actions\nTriggered " + a.getString("workflow") + " on $ref. Use github_list_runs to get the run id, then github_wait_run." },
             ToolDef("github_list_runs", "List recent Actions runs with status and conclusion.", sc("repo" to "str:owner/name or name"), g) { a -> val x = JSONObject(api("GET", "/repos/" + full(a.getString("repo")) + "/actions/runs?per_page=8")).getJSONArray("workflow_runs"); (0 until x.length()).joinToString("\n") { x.getJSONObject(it).let { r -> "run " + r.getLong("id") + " · " + r.optString("name") + " · " + r.optString("status") + "/" + r.optString("conclusion") + " · " + r.optString("created_at") } }.ifBlank { "No runs yet." } },
@@ -243,7 +243,7 @@ object GitHubSetup {
  *  route is the broker (GitHub App manifest setup, see backend/README.md), which needs no client ID
  *  in the app at all. */
 object DeviceFlow {
-    /** Public Client ID of Kairo's own GitHub OAuth App (Device Flow enabled), if one is ever
+    /** Public Client ID of Axion's own GitHub OAuth App (Device Flow enabled), if one is ever
      *  registered by hand. It is not a secret. Empty = device flow only with a user-supplied ID. */
     const val DEFAULT_CLIENT_ID = ""
     var code by mutableStateOf<String?>(null); var status by mutableStateOf(""); var busy by mutableStateOf(false)
@@ -337,7 +337,7 @@ object Projects {
                 val dev = withContext(Dispatchers.IO) { LinuxPreview.startDev(p) }
                 val url = if (dev != null) "http://127.0.0.1:" + dev + "/" else localUrl
                 withContext(Dispatchers.Main) { current = p; publicUrl = null; PreviewState.url = url + "?t=" + System.currentTimeMillis(); PreviewState.title = "Preview · $p"; S.push(Screen.Page("preview")) }; runCatching { ArtifactAuto.registerProject(p) }
-                (if (dev != null) "Running the dev server inside Kairo Linux at $url" else "Serving at $url") + " and opened the in-app Preview. The user can create a public link from the Preview page." },
+                (if (dev != null) "Running the dev server inside Axion Linux at $url" else "Serving at $url") + " and opened the in-app Preview. The user can create a public link from the Preview page." },
         )
     }
 }

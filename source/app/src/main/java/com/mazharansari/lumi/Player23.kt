@@ -149,7 +149,7 @@ fun KokoroSection() {
             } else if (Kokoro.status.isNotBlank()) Text(Kokoro.status, color = p.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
             Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!ready && pr < 0f) Pill("Download voice") { scope.launch { ready = Kokoro.download(ctx) } }
-                if (ready) { Pill("Test") { Speaker.toggle(ctx, -77L, "Hello, I am Kairo. This voice runs entirely on your phone.") }
+                if (ready) { Pill("Test") { Speaker.toggle(ctx, -77L, "Hello, I am Axion. This voice runs entirely on your phone.") }
                     Pill("Delete") { Kokoro.delete(ctx); ready = false } }
             }
             if (ready) Box(Modifier.padding(top = 10.dp)) { Segmented(listOf("af_bella", "af_sarah", "am_adam", "bf_emma", "bm_george"), S.ch("kokoroVoice", "af_bella")) { S.choice["kokoroVoice"] = it; S.save() } }

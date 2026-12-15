@@ -149,7 +149,7 @@ fun AppRoot() {
                 dismissButton = { TextButton({ java.io.File(ctx.filesDir, "crash.txt").delete(); crash = null }) { Text("Dismiss", color = pal.text) } })
         }
     }
-    BackHandler(S.stack.isNotEmpty()) { S.pop() }
+    BackHandler(S.stack.isNotEmpty()) { if (S.stack.lastOrNull() is Screen.BotChat) S.tab = 2; S.pop() }
 }
 
 @Composable
@@ -180,7 +180,7 @@ fun MainTabs() {
     // (Reading drawer.value here recomposed the whole tab content, chat list included, per frame.)
     val drawerOpen by remember { derivedStateOf { drawer.value > 0.001f } }
     BackHandler(drawer.targetValue > 0f) { close() }
-    BackHandler(drawer.targetValue == 0f && S.tab != 0) { S.tab = 0 }
+    BackHandler(drawer.targetValue == 0f && S.stack.isEmpty() && S.tab != 0) { S.tab = 0 }
     val lists = remember { List(4) { androidx.compose.foundation.lazy.LazyListState() } }
     BoxWithConstraints(Modifier.fillMaxSize().background(p.bg)) {
         val w = constraints.maxWidth.toFloat(); val dw = w * 0.85f
@@ -269,13 +269,17 @@ fun DrawerContent(close: () -> Unit) {
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(Brand.NAME, fontFamily = SerifF, fontSize = 26.sp, color = p.text, modifier = Modifier.weight(1f))
-            Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(Coral).press { go { S.incognito = false; S.currentChat = null; S.tab = 0 } }, contentAlignment = Alignment.Center) {
-                Icon(Ic.EditNote, "New chat", tint = Color.White, modifier = Modifier.size(21.dp)) }
+            Row(Modifier.clip(RoundedCornerShape(50)).background(Coral).press { go { S.incognito = false; S.currentChat = null; S.tab = 0 } }
+                .padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Ic.EditNote, "New chat", tint = OnCoral, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("New chat", color = OnCoral, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
         Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) { SearchField(dq, "Search chats") { dq = it } }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             if (pinned.isNotEmpty()) Row(Modifier.fillMaxWidth().clickable { pinnedOpen = !pinnedOpen }.padding(start = 24.dp, end = 20.dp, top = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("PINNED", color = p.muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.weight(1f))
+                Text("PINNED CHATS", color = p.muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.weight(1f))
                 val r by animateFloatAsState(if (pinnedOpen) 0f else -90f, sp3(), label = "r")
                 Icon(Ic.KeyboardArrowDown, null, tint = p.muted, modifier = Modifier.size(18.dp).rotate(r))
             }
@@ -284,17 +288,34 @@ fun DrawerContent(close: () -> Unit) {
                     pinned.forEach { c -> ChatLine(c, pinIcon = true, close) }
                 }
             }
-            Text("RECENT CHATS", color = p.muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.padding(start = 24.dp, top = 16.dp, bottom = 4.dp))
-            recents.forEach { c -> ChatLine(c, false, close) }
+            // History grouped by day, every row labelled (Main chat / bot /
+            // project) so it is always clear kaun si chat kya hai.
+            val dayMs = 86_400_000L
+            val startToday = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+            listOf("Today" to recents.filter { it.updated >= startToday },
+                   "Yesterday" to recents.filter { it.updated in (startToday - dayMs) until startToday },
+                   "Previous 7 days" to recents.filter { it.updated in (startToday - 7 * dayMs) until (startToday - dayMs) },
+                   "Older" to recents.filter { it.updated < startToday - 7 * dayMs })
+                .forEach { (label, chats) ->
+                    if (chats.isNotEmpty()) {
+                        Text(label.uppercase(), color = p.muted, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp, modifier = Modifier.padding(start = 24.dp, top = 16.dp, bottom = 4.dp))
+                        chats.forEach { c -> ChatLine(c, false, close) }
+                    }
+                }
+            if (recents.isEmpty() && pinned.isEmpty() && dq.isBlank())
+                Text("No chats yet. Tap New chat to start.", color = p.muted, fontSize = 14.sp,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
             if (dq.isNotBlank() && !anyHit) Text("No chats match “" + dq + "”.", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-            DrawerRow("View all chats", Ic.ChatBubbleOutline) { go { S.push(Screen.AllChats) } }
+            DrawerRow("View all chats", Ic.ChatBubbleOutline, "Every main, bot and project chat") { go { S.push(Screen.AllChats) } }
             Text("WORKSPACE", color = p.muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.padding(start = 24.dp, top = 16.dp, bottom = 4.dp))
-            DrawerRow("Connectors", Ic.Hub) { go { S.push(Screen.Page("connectors")) } }
-            DrawerRow("Providers", Ic.Key) { go { S.push(Screen.Page("providers")) } }
-            DrawerRow("Memory", Ic.Brain) { go { S.push(Screen.Page("memory")) } }
-            DrawerRow("Skills", Ic.AutoAwesome) { go { S.push(Screen.Page("skills")) } }
-            DrawerRow("MCP servers", Ic.Link) { go { S.push(Screen.Page("mcp")) } }
-            DrawerRow("Browser", Ic.Globe) { go { S.push(Screen.Page("browser")) } }
+            DrawerRow("Connectors", Ic.Hub, "Notion, GitHub and other connected apps") { go { S.push(Screen.Page("connectors")) } }
+            DrawerRow("Providers", Ic.Key, "Gemini, OpenRouter, Grok keys") { go { S.push(Screen.Page("providers")) } }
+            DrawerRow("Memory", Ic.Brain, "What Axion remembers about you") { go { S.push(Screen.Page("memory")) } }
+            DrawerRow("Skills", Ic.AutoAwesome, "Installed skills the agent can use") { go { S.push(Screen.Page("skills")) } }
+            DrawerRow("Browser", Ic.Globe, "Axion's own browser") { go { S.push(Screen.Page("browser")) } }
             Spacer(16.dp)
         }
         HorizontalDivider(thickness = 0.6.dp, color = p.line)
@@ -311,10 +332,14 @@ fun DrawerContent(close: () -> Unit) {
 }
 
 @Composable
-fun DrawerRow(t: String, icon: ImageVector?, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).clip(RoundedCornerShape(14.dp)).clickable { onClick() }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+fun DrawerRow(t: String, icon: ImageVector?, sub: String? = null, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).clip(RoundedCornerShape(14.dp)).clickable { onClick() }.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { Icon(icon, null, tint = pal.text, modifier = Modifier.size(22.dp)); Spacer(Modifier.width(16.dp)) }
-        Text(t, color = pal.text, fontSize = 16.sp)
+        Column(Modifier.weight(1f)) {
+            Text(t, color = pal.text, fontSize = 16.sp)
+            if (sub != null) Text(sub, color = pal.muted, fontSize = 12.sp, maxLines = 1)
+        }
+        Icon(Ic.KeyboardArrowRight, null, tint = pal.muted, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -327,7 +352,11 @@ fun ChatLine(c: Chat, pinIcon: Boolean, close: () -> Unit) {
         if (pinIcon) { Icon(IcR.PushPin, null, tint = p.muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(10.dp)) }
         Column(Modifier.weight(1f)) {
             Text(c.title, color = p.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            S.bot(c.botId)?.let { Text(it.name, color = p.muted, fontSize = 12.sp, maxLines = 1) }
+            Text(when {
+                c.botId != null -> (S.bot(c.botId)?.name ?: "Bot") + " bot"
+                c.projectId != null -> "Project chat"
+                else -> "Main chat"
+            } + if (c.unread) " · new reply" else "", color = if (c.unread) p.green else p.muted, fontSize = 12.sp, maxLines = 1)
         }
         Text(ago(c.updated), color = p.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp))
     }

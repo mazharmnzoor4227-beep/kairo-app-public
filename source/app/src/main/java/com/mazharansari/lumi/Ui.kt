@@ -123,7 +123,7 @@ fun Modifier.popupBlurBackground(active: Boolean, radius: Dp = 18.dp): Modifier 
  *  spin = the mark turns slowly; pulse = the light point breathes. */
 @Composable
 fun LumiMark(size: Dp, modifier: Modifier = Modifier, spin: Boolean = false, pulse: Boolean = false, color: Color = Coral, periodMs: Int = 20000) {
-    // Brand mark (Kairo logo PNGs per density). spin = slow turn, pulse = gentle breathe; colour is part of the artwork.
+    // Brand mark (Axion logo PNGs per density). spin = slow turn, pulse = gentle breathe; colour is part of the artwork.
     // Perf: a still mark runs no infinite transition at all (previously two animations ticked forever
     // behind every static logo, invalidating its layer on every frame).
     if (!spin && !pulse) {
@@ -208,7 +208,7 @@ fun SRow(title: String, icon: ImageVector? = null, sub: String? = null, value: S
 fun Toggle(checked: Boolean, onChange: (Boolean) -> Unit) {
     val h = haptic()
     Switch(checked, { h(Fx.H.SELECT); Fx.tick(); onChange(it) }, colors = SwitchDefaults.colors(
-        checkedThumbColor = Color.White, checkedTrackColor = Coral, checkedBorderColor = Coral,
+        checkedThumbColor = OnCoral, checkedTrackColor = Coral, checkedBorderColor = Coral,
         uncheckedThumbColor = pal.muted, uncheckedTrackColor = pal.card2, uncheckedBorderColor = pal.line))
 }
 

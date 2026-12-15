@@ -25,8 +25,8 @@ class LiveLog { val lines = mutableStateListOf<Pair<String, String>>(); var busy
     fun add(kind: String, t: String) { android.os.Handler(android.os.Looper.getMainLooper()).post { lines.add(kind to t) } } }
 
 // ======================= MCP =======================
-class McpServer(val id: String, var name: String, var url: String, var transport: String = "auto", enabled: Boolean = true, var tools: JSONArray = JSONArray(), var stdio: String = "") {
-    var enabled by mutableStateOf(enabled); var status by mutableStateOf("")
+class McpServer(val id: String, var name: String, var url: String, var transport: String = "auto", enabled: Boolean = true, tools: JSONArray = JSONArray(), var stdio: String = "") {
+    var enabled by mutableStateOf(enabled); var status by mutableStateOf(""); var tools by mutableStateOf(tools)
     fun json() = JSONObject().put("id", id).put("name", name).put("url", url).put("transport", transport).put("enabled", enabled).put("tools", tools).put("stdio", stdio)
 }
 
@@ -151,6 +151,7 @@ object Mcp {
         // lose every tool of a connector the UI still shows as connected.
         if (all.length() == 0 && s.tools.length() > 0) { log.add("err", "Server listed 0 tools; keeping the " + s.tools.length() + " cached tools"); s.status = s.tools.length().toString() + " tools"; save(); return@runCatching true }
         s.tools = all; s.status = all.length().toString() + " tools"; save()
+        OneClick.list.firstOrNull { it.url.trimEnd('/') == s.url.trimEnd('/') }?.let { OneClick.verified[it.slug] = all.length() > 0 }
         log.add("ok", all.length().toString() + " tools: " + (0 until all.length()).joinToString(", ") { all.optJSONObject(it)?.optString("name") ?: "?" }.take(600)); true
     }.getOrElse { e ->
         if (e is McpAuthNeeded && !retried) {
@@ -164,7 +165,8 @@ object Mcp {
         log.add("err", e.message ?: "Connection failed")
         // A failed background re-check must not mark a connector with cached tools as broken:
         // its tools stay offered and the call path refreshes the token itself.
-        s.status = if (s.tools.length() > 0) s.tools.length().toString() + " tools" else "Error"; false }
+        OneClick.list.firstOrNull { it.url.trimEnd('/') == s.url.trimEnd('/') }?.let { OneClick.verified[it.slug] = false }
+        s.status = "Needs reconnect"; false }
 
     /** Tool-name prefix for a server. One-click connectors use their slug (mcp_notion_*,
      *  mcp_huggingface_*) so the names the system prompt promises are the names that exist;
@@ -209,8 +211,10 @@ object Mcp {
             // Reads run freely, writes ask first: the server's own readOnlyHint wins, else the
             // tool name decides. Asking approval for every search/fetch made multi-step
             // connector work (search a parent page, then create under it) stall and fail.
-            val readOnly = t.optJSONObject("annotations")?.optBoolean("readOnlyHint", false) == true ||
-                Regex("(?i)(^|[-_])(search|get|list|fetch|read|query|find|view|describe|check|status|whoami)([-_]|$)").containsMatchIn(tname)
+            val hint = t.optJSONObject("annotations")?.let { if (it.has("readOnlyHint")) it.optBoolean("readOnlyHint") else null }
+            val writeVerb = Regex("(?i)(create|update|delete|remove|write|edit|send|post|add|set|move|archive)").containsMatchIn(tname)
+            val readOnly = hint ?: (!writeVerb &&
+                Regex("(?i)(^|[-_])(search|get|list|fetch|read|query|find|view|describe|check|status|whoami)([-_]|$)").containsMatchIn(tname))
             ToolDef(nm, "[" + s.name + "] " + t.optString("description", tname), t.optJSONObject("inputSchema") ?: JSONObject().put("type", "object"), "mcp:" + s.name, if (readOnly) "never" else "ask") { a ->
                 val call = JSONObject().put("name", tname).put("arguments", a)
                 // Retry ONCE only for failures that provably did not run the tool: an expired

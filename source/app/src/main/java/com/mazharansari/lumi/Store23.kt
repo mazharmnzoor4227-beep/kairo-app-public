@@ -29,7 +29,7 @@ import org.json.JSONObject
 }
 
 @Database(entities = [ChatRow::class, BotRow::class, KvRow::class], version = 1, exportSchema = false)
-abstract class KairoDb : RoomDatabase() { abstract fun dao(): StoreDao }
+abstract class AxionDb : RoomDatabase() { abstract fun dao(): StoreDao }
 
 /**
  * Room storage (2.3). Chats are one row each (only changed chats are rewritten), bots one row each, and settings,
@@ -37,7 +37,7 @@ abstract class KairoDb : RoomDatabase() { abstract fun dao(): StoreDao }
  * imported in one transaction and kept on disk as *.pre-room backups, so nothing is lost if anything goes wrong.
  */
 object Store {
-    private val db by lazy { Room.databaseBuilder(S.app, KairoDb::class.java, "kairo.db").allowMainThreadQueries().build() }
+    private val db by lazy { Room.databaseBuilder(S.app, AxionDb::class.java, "kairo.db").allowMainThreadQueries().build() }
     private val dao get() = db.dao()
     private val hashes = HashMap<String, Int>()
 

@@ -12,6 +12,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -19,13 +20,15 @@ import androidx.compose.ui.unit.sp
 
 /** Single place to rename the app (also res/values/strings.xml app_name). */
 object Brand {
-    const val NAME = "Kairo"
+    const val NAME = "Axion"
     const val USER = ""
     const val EMAIL = ""
 }
 
 /** The one accent colour; reads the Customize token so it changes live everywhere. */
 val Coral: Color get() = Tok.accent
+/** Readable colour ON an accent fill (Black & White preset accent is near-white: white text vanished). */
+val OnCoral: Color get() = if (Coral.luminance() > 0.5f) Color(0xFF111113) else Color.White
 
 @Immutable
 data class Pal(
@@ -73,10 +76,10 @@ fun LumiTheme(p0: Pal, content: @Composable () -> Unit) {
     val comp = Tok.composer(p0.dark)
     val (p, scheme, typo) = androidx.compose.runtime.remember(p0, bg, card, bubble, accent, font, comp) {
         val pal = p0.copy(bg = bg, card = card, bubble = bubble, accent = accent, composerOverride = comp)
-        val sch = if (pal.dark) darkColorScheme(primary = accent, onPrimary = Color.White, background = pal.bg, surface = pal.card,
+        val sch = if (pal.dark) darkColorScheme(primary = accent, onPrimary = if (accent.luminance() > 0.5f) Color(0xFF111113) else Color.White, background = pal.bg, surface = pal.card,
             onSurface = pal.text, onBackground = pal.text, surfaceVariant = pal.card2, onSurfaceVariant = pal.muted, outline = pal.line,
             surfaceContainerLow = pal.card, surfaceContainer = pal.card, surfaceContainerHigh = pal.card2, error = pal.danger)
-        else lightColorScheme(primary = accent, onPrimary = Color.White, background = pal.bg, surface = pal.card,
+        else lightColorScheme(primary = accent, onPrimary = if (accent.luminance() > 0.5f) Color(0xFF111113) else Color.White, background = pal.bg, surface = pal.card,
             onSurface = pal.text, onBackground = pal.text, surfaceVariant = pal.card2, onSurfaceVariant = pal.muted, outline = pal.line,
             surfaceContainerLow = pal.card, surfaceContainer = pal.composer, surfaceContainerHigh = pal.card2, error = pal.danger)
         val base = TextStyle(fontFamily = if (font == "Serif") SerifF else if (font == "System") FontFamily.Default else SansF, color = pal.text)

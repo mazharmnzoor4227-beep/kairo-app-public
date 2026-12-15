@@ -79,7 +79,7 @@ object Diag {
         append("Connectors: " + connectorCatalog.filter { S.flag("conn:" + it.slug) }.joinToString { it.name }.ifBlank { "none" } + "\n")
         append("MCP servers: " + Mcp.servers.joinToString { it.name + " (" + it.status.ifBlank { "not tested" } + ")" }.ifBlank { "none" } + "\n")
         append("Chats " + S.chats.size + ", bots " + S.bots.size + ", projects " + S.projects.size + "\n")
-        append("Kairo Linux: " + (if (Linux.installed) "installed " + Linux.version else "not installed") + "\n")
+        append("Axion Linux: " + (if (Linux.installed) "installed " + Linux.version else "not installed") + "\n")
         runCatching { File(ctx.filesDir, "crash.txt").takeIf { it.exists() }?.readText() }.getOrNull()?.let { append("\nLast crash:\n" + it.take(6000) + "\n") }
         append("\nLog:\n" + read().takeLast(30000))
         append("\nCall log:\n" + com.mazharansari.lumi.yachiyo.CallLog.read().takeLast(20000))

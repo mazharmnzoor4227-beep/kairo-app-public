@@ -165,7 +165,7 @@ fun McpPage() {
                     val found = Mcp.parse(input, log)
                     for (s in found) {
                         Mcp.servers.add(s); Mcp.save()
-                        if (s.stdio.isNotEmpty()) log.add("info", s.name + " is a local stdio server (" + s.stdio + "). Kairo can run it inside its own Linux; open the server below and tap Run in Kairo Linux.")
+                        if (s.stdio.isNotEmpty()) log.add("info", s.name + " is a local stdio server (" + s.stdio + "). Axion can run it inside its own Linux; open the server below and tap Run in Axion Linux.")
                         else Mcp.connect(s, log)
                     }
                     input = ""
@@ -179,15 +179,15 @@ fun McpPage() {
             Group(Modifier.padding(bottom = 10.dp)) {
                 Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) { Text(s.name, color = p.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text(if (s.stdio.isNotEmpty()) "Local stdio server · runs in Kairo Linux" else s.url, color = p.muted, fontSize = 12.sp, maxLines = 1)
+                        Text(if (s.stdio.isNotEmpty()) "Local stdio server · runs in Axion Linux" else s.url, color = p.muted, fontSize = 12.sp, maxLines = 1)
                         Text(s.status.ifBlank { s.tools.length().toString() + " tools" }, color = if (s.status == "Error") p.danger else p.green, fontSize = 12.sp) }
                     Switch(s.enabled, { s.enabled = it; Mcp.save() }, colors = SwitchDefaults.colors(checkedTrackColor = Coral))
                 }
                 AnimatedVisibility(open) { Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                     if (s.stdio.isNotEmpty()) { val port = 8800 + idx; val cmd = Mcp.bridge(s.stdio, port)
-                        Text("Runs in Kairo Linux (supergateway turns stdio into Streamable HTTP on localhost):", color = p.muted, fontSize = 12.sp)
+                        Text("Runs in Axion Linux (supergateway turns stdio into Streamable HTTP on localhost):", color = p.muted, fontSize = 12.sp)
                         Text(cmd, color = p.text, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(vertical = 6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { PillButton("Run in Kairo Linux", solid = false) { log.lines.clear(); log.busy = true; scope.launch { val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { LinuxMcp.start(s.stdio, port) }; if (r == "ok") { s.stdio = ""; s.url = "http://127.0.0.1:$port/mcp"; s.transport = "http"; Mcp.save(); Mcp.connect(s, log) } else log.add("err", r); log.busy = false } }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { PillButton("Run in Axion Linux", solid = false) { log.lines.clear(); log.busy = true; scope.launch { val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { LinuxMcp.start(s.stdio, port) }; if (r == "ok") { s.stdio = ""; s.url = "http://127.0.0.1:$port/mcp"; s.transport = "http"; Mcp.save(); Mcp.connect(s, log) } else log.add("err", r); log.busy = false } }
                             PillButton("Use localhost") { s.stdio = ""; s.url = "http://127.0.0.1:$port/mcp"; s.transport = "http"; Mcp.save(); log.lines.clear(); log.busy = true; scope.launch { Mcp.connect(s, log); log.busy = false } } }
                     } else {
                         val autoKey = "auto:mcp:" + s.name
@@ -213,11 +213,11 @@ fun HowItConnectsPage() {
         "Connectors" to "Authorize only: tap Connect, log in or sign up on the service's own page and approve access. Its real MCP tools then work in chat and bots. No token or key is pasted.",
         "GitHub" to "Authorize: one-tap through the broker once registered, or the device flow (enter the code on github.com/login/device; needs your OAuth App client ID).",
         "Oracle Cloud" to "No single public authorize connector: Oracle MCP endpoints are per-resource (Integration project, Autonomous Database, Database Tools). Add your endpoint URL under MCP servers and authorize there.",
-        "Google / GitHub one-tap" to "Through the Kairo broker Worker, only once its OAuth apps and secrets are registered.",
-        "MCP servers" to "A remote Streamable HTTP or SSE URL; OAuth browser sign-in when the server asks for it. Stdio servers run inside Kairo Linux.",
+        "Google / GitHub one-tap" to "Through the Axion broker Worker, only once its OAuth apps and secrets are registered.",
+        "MCP servers" to "A remote Streamable HTTP or SSE URL; OAuth browser sign-in when the server asks for it. Stdio servers run inside Axion Linux.",
         "Skills" to "Installed from a GitHub URL or written by you; stored on this device.",
         "Voice" to "Higgs (Boson key), ElevenLabs (API key) or the phone voice, chosen in Settings > Voice.",
-        "Preview and live link" to "Static sites use a built-in server on 127.0.0.1:8790; Node projects run their dev server inside Kairo Linux. A public link comes from cloudflared in Kairo Linux.",
+        "Preview and live link" to "Static sites use a built-in server on 127.0.0.1:8790; Node projects run their dev server inside Axion Linux. A public link comes from cloudflared in Axion Linux.",
         "APK builds" to "GitHub Actions on your repo builds the APK; the app downloads the artifact and opens the installer.",
     )
     Page("How things connect") { Group { rows.forEachIndexed { i, (t, d) -> if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp), 0.6.dp, p.line)
@@ -269,7 +269,7 @@ fun LiveLinkBar() {
                 val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { LinuxPreview.startTunnel(port) }
                 if (r.startsWith("https://")) { Projects.publicUrl = r; runCatching { ArtifactAuto.registerLink(r, Projects.current ?: "") } } else Toasts.show(r.take(160)); linkBusy = false } } }
         }
-        if (pub == null) Text(if (LinuxPreview.status.isNotBlank()) LinuxPreview.status else "Public link: Kairo Linux runs a free cloudflared quick tunnel; the link appears here when it's ready.", color = p.muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+        if (pub == null) Text(if (LinuxPreview.status.isNotBlank()) LinuxPreview.status else "Public link: Axion Linux runs a free cloudflared quick tunnel; the link appears here when it's ready.", color = p.muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
     }
 }
 

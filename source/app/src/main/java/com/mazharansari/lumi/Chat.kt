@@ -345,10 +345,13 @@ fun Composer(placeholder: String, dashed: Boolean, streaming: Boolean, modifier:
     }
     var lastKind by remember { mutableStateOf<String?>(null) }
     if (openKind != null) lastKind = openKind
+    val pluginRows = (if (Links.connected("github")) listOf(PromptRow("plugin:GitHub", "GitHub", "Plugin · connected, tap to use in this chat", Ic.Blocks)) else emptyList()) +
+        OneClick.list.filter { OneClick.connected(it) }
+            .map { PromptRow("plugin:" + it.name, it.name, "Plugin · connected, tap to use in this chat", Ic.Blocks) }
     val sources = listOf(
         PromptRow("files", "Photos & files", "Upload from this device", Ic.AttachFile, attach = true),
-        PromptRow("web", "Web search", "Live results", Ic.Globe),
-        PromptRow("connectors", "Connectors", "Notion, GitHub and more", Ic.Blocks),
+        PromptRow("web", "Web search", "Live results", Ic.Globe)) + pluginRows + listOf(
+        PromptRow("connectors", "Plugins", if (pluginRows.isEmpty()) "Connect Notion, GitHub and more" else "All connectors", Ic.Blocks),
         PromptRow("project", "Project", "Open a project", Ic.FolderOpen))
     // Slash menu (Mazhar 2026-12-15 VIP): shortcuts + every installed skill
     // with name and logo. Picking a skill puts /skill-name in the box; the
@@ -378,6 +381,7 @@ fun Composer(placeholder: String, dashed: Boolean, streaming: Boolean, modifier:
             row.attach -> { setText(head); onPlus() }
             lastKind == "at" && row.key == "web" -> { setText(head); if ("Web search" !in atts) atts.add("Web search") }
             lastKind == "at" && row.key == "connectors" -> { setText(head); S.push(Screen.Page("connectors")) }
+            lastKind == "at" && row.key.startsWith("plugin:") -> setText(head + row.name + " mein ")
             lastKind == "at" && row.key == "project" -> { setText(head); S.home(); S.tab = 1 }
             lastKind == "at" -> setText(head + "@" + row.name + " ")
             else -> setText(head + row.name + " ")
@@ -390,7 +394,8 @@ fun Composer(placeholder: String, dashed: Boolean, streaming: Boolean, modifier:
     Box(modifier.padding(horizontal = 12.dp).widthIn(max = 400.dp).fillMaxWidth()) {
         Box(Modifier.fillMaxWidth()
             .graphicsLayer { shape = composerShape; clip = true }
-            .then(if (haze != null && !dashed) Modifier.glass(haze, composerShape, p.composer, rim = false) else Modifier.background(p.composer, composerShape))
+            .then(if (haze != null && !dashed) Modifier.glass(haze, composerShape, p.composer, rim = true) else Modifier.background(p.composer, composerShape))
+            .border(1.dp, p.composerLine, composerShape)
             .drawBehind {
                 if (washA > 0f) drawRect(Brush.radialGradient(
                     colors = listOf(spark.copy(alpha = 0.26f * washA), Color.Transparent),
@@ -1010,28 +1015,15 @@ fun MoreSheet(onDismiss: () -> Unit) {
     }
 }
 
-/** "Viewing file" timeline sheet with a nested page. */
+/** "Viewing file" sheet: honest — real steps live in the message timeline above. */
 @Composable
 fun ToolSheet(onDismiss: () -> Unit) {
-    val p = pal; var page by remember { mutableIntStateOf(0) }
+    val p = pal
     Sheet(onDismiss) {
-        AnimatedContent(page, transitionSpec = { if (targetState > initialState) slideInHorizontally(sp3()) { it } togetherWith slideOutHorizontally(sp3()) { -it / 3 } + fadeOut()
-            else slideInHorizontally(sp3()) { -it / 3 } + fadeIn() togetherWith slideOutHorizontally(sp3()) { it } }, label = "tool") { pg ->
-            Column(Modifier.fillMaxWidth().heightIn(min = 360.dp)) {
-                if (pg == 0) {
-                    SheetHeader("Summary", onDismiss)
-                    val steps = listOf("Opened the attached file" to false, "Read 3 sections and 2 tables" to true, "Picked out the key points" to false)
-                    steps.forEachIndexed { i, (t, nested) ->
-                        TimelineRow(t, done = true, last = false, modifier = Modifier.stagger(i).then(if (nested) Modifier.clickable { page = 1 } else Modifier), chevron = nested)
-                    }
-                    TimelineRow("Thinking", done = false, last = true, modifier = Modifier.stagger(3))
-                } else {
-                    SheetHeader("Read 3 sections", onDismiss, back = { page = 0 })
-                    listOf("Introduction and goals", "Pricing table", "Timeline and owners", "Risks and open questions").forEach {
-                        Text(it, color = p.text, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)); HorizontalDivider(Modifier.padding(horizontal = 24.dp), 0.6.dp, p.line)
-                    }
-                }
-            }
+        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+            SheetHeader("File", onDismiss)
+            Text("The agent's real steps for this file are in the timeline on the message above — tap it to see exactly what was read.",
+                color = p.muted, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
         }
     }
 }

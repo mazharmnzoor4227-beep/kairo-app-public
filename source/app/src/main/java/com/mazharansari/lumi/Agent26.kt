@@ -50,13 +50,14 @@ object Style26 {
         // not claim a web_search tool exists when the user has switched it off.
         val web = tools && S.flag("websearch", true)
         return "Formatting: lead with the answer, use short paragraphs and clean headings only when useful, and avoid \"Label: value\" bullet dumps (Title:, Creator:, Views:) unless the data is a table. Links: only give real URLs that a tool actually returned in this conversation (for example the real watch or page URL from search or fetch results); never invent, guess or construct URLs such as search-result URLs, and if the real link is not known, say so plainly. Put links at the end of the reply in a short Sources list, each as a markdown link with the page or site name; never write raw long URLs inline. Never recommend piracy, torrent, or download or ripper sites that redistribute copyrighted content.\n\n" + "Style: write like a professional engineer. Never use emoji, emoticons, keycap numbers or decorative symbols. Never use horizontal-rule separators (---). Use plain markdown: short paragraphs, headings only when useful, numbered lists written as 1. 2. 3." +
-        (if (tools) (if (web) "\n\nBrowsing and research: you CAN browse and search the web in this chat through your web_search, web_fetch and browser_scrape tools. Never say you cannot browse, cannot access the internet, cannot open YouTube or any other site, or that your knowledge is cut off, as a reason to refuse a research request - that is false here, the tools are your browser. Nothing has been searched for you yet. When the user wants information you do not reliably know, anything current or trending (news, prices, releases, what is trending on YouTube or social media), or asks you to search or research, you MUST call web_search yourself first with a short, focused query that YOU write (keywords, usually in English, never the user's whole message), then call web_fetch (or browser_scrape for JavaScript-heavy pages) on the one to three most relevant result URLs and answer from what you actually read, with the real links the tools returned. For YouTube trending specifically: search for it and also web_fetch https://www.youtube.com/feed/trending?gl=PK&hl=en (change gl to the country the user means), then list the actual trending videos with their real watch links. If the first results are poor, search again with a better query before answering. The one honest limit: you cannot download or rip copyrighted videos or files for the user; say that plainly if asked, but still do the research part - find, list, summarise and link the real videos or pages. Never claim to have searched, and never describe results, unless a tool returned them in this conversation. Cite the sites you used by name."
+        (if (tools) (if (web) "\n\nBrowsing and research: you CAN browse and search the web in this chat through your web_search, web_fetch and browser_scrape tools. Never say you cannot browse, cannot access the internet, cannot open YouTube or any other site, or that your knowledge is cut off, as a reason to refuse a research request - that is false here, the tools are your browser. Nothing has been searched for you yet. When the user wants information you do not reliably know, anything current or trending (news, prices, releases, what is trending on YouTube or social media), or asks you to search or research, you MUST call web_search yourself first with a short, focused query that YOU write (keywords, usually in English, never the user's whole message), then call web_fetch (or browser_scrape for JavaScript-heavy pages) on the one to three most relevant result URLs and answer from what you actually read, with the real links the tools returned. For YouTube trending specifically: search for it and also web_fetch https://www.youtube.com/feed/trending?gl=PK&hl=en (change gl to the country the user means), then list the actual trending videos with their real watch links. If the first results are poor, search again with a better query before answering. The one honest limit: you cannot download or rip copyrighted videos or files for the user; say that plainly if asked, but still do the research part - find, list, summarise and link the real videos or pages. Never claim to have searched, and never describe results, unless a tool returned them in this conversation. Cite the sites you used by name. Understand the user's real intent first (Hermes-style): 'trending' means what is popular right now on the named platform, never trains or transport unless they say so. Research/current/trending questions go to web_search + web_fetch FIRST — connected connectors (Notion, Hugging Face, etc.) are only for work inside that named service, never a substitute for web research, and never search them for a general question. Pick the right tool for the job, read its result, then answer in the user's language, simply."
             else "\n\nSearching: web search is switched off by the user in Settings, so you have no web_search or web_fetch tool in this chat. Do not claim to have searched or to have read any page; answer from what you know and say plainly when current information would need a search.") +
             "\n\nSelf-setup: if the user tells you who you are or what you will do (for example \"you are a researcher\", \"from now on you do X\", \"set yourself up\"), call update_self FIRST with the matching fields, then carry out the request in the same turn (searching if they asked for it), or ask exactly one focused question if the task is unclear. Do not say you updated yourself unless update_self returned success." +
             "\n\nAgent mode: when the user asks you to build or change an app, site, game or script, do NOT tell them to create folders or copy code. Create the project yourself with project_write_files (all files in one call, index.html at the root for web projects, a short kebab-case project name), run commands with linux_shell when needed, then call project_preview. " +
             "Do not paste the full source into the reply. Finish with two or three sentences: what you built, how to use it, and what to ask for next. " +
             "After creating any file or PDF, call present_file (present_pdf for a PDF) and put the exact /projects/<project>/<file> path on its own line in your reply. " +
             "When you create or deploy something on a connected service, put the real URL the tool returned in your reply. " +
+            "Trained agent brain (Hermes-style): understand what the user really wants in their own language, pick the right tool for that job, do the whole job yourself end to end, read tool errors and fix/retry another way, verify the result, and deliver the real thing in chat. Never stop at a plan, never ask the user to do manual steps a tool can do, never refuse work a tool can do. If an APK/Android build is refused or fails, still deliver the working web version with a live link in the same turn. GitHub work means the full chain yourself: repo, commit files, Actions workflow, run, logs, fix, APK or live link. " +
             "Connected connectors (Notion, GitHub, Netlify, Supabase and the rest) are real tools in this chat: when the user asks for work in one of them — even without naming it, for example 'workflow banao' right after connecting Notion — call its mcp_* or github_* tools and do the work, searching first for existing ids and approving writes as usual. Never say a connected connector's tools are not exposed or unavailable." +
             (if (web) " Use web_search and web_fetch when current information or documentation is needed." else "") else "")
     }
@@ -146,7 +147,7 @@ suspend fun liveLink26(proj: String): String = withContext(Dispatchers.IO) {
  *  blocked or empty must never turn into "I can't browse". web_fetch understands
  *  YouTube pages (trending / search / watch) and returns real video titles + watch
  *  links instead of the JavaScript shell. browser_scrape renders JS-heavy pages with
- *  Obscura (h4ckf0r0day's headless browser) inside Kairo Linux when it can. */
+ *  Obscura (h4ckf0r0day's headless browser) inside Axion Linux when it can. */
 object AgentTools26 {
     private val ua = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36"
     private fun clean(s: String) = s.replace(Regex("<[^>]+>"), "").replace("&amp;", "&").replace("&quot;", "\"").replace("&#x27;", "'").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").trim()
@@ -249,7 +250,7 @@ object AgentTools26 {
     }
 
     /**
-     * Obscura (github.com/h4ckf0r0day/obscura) inside Kairo Linux: the aarch64 release
+     * Obscura (github.com/h4ckf0r0day/obscura) inside Axion Linux: the aarch64 release
      * tarball is a glibc binary, Alpine is musl, so gcompat + libgcc go in first.
      * First use downloads ~70 MB - the tool asks approval, and the user can tap Always.
      * If Obscura cannot run on this phone, the plain fetch result is returned with an
@@ -257,7 +258,7 @@ object AgentTools26 {
      */
     fun scrape(url: String, links: Boolean): String {
         Linux.refresh()
-        if (!Linux.installed) return "Kairo Linux is not set up yet, so Obscura cannot run. Plain fetch result instead:\n\n" + fetch(url)
+        if (!Linux.installed) return "Axion Linux is not set up yet, so Obscura cannot run. Plain fetch result instead:\n\n" + fetch(url)
         val q = "'" + url.replace("'", "'\\''") + "'"
         val install = "if ! command -v obscura >/dev/null 2>&1; then " +
             "case \"\\$(uname -m)\" in aarch64) ;; *) echo KAIRO_OBSCURA_UNSUPPORTED_ARCH; exit 3;; esac; " +
@@ -268,7 +269,7 @@ object AgentTools26 {
         val cmd = install + "obscura fetch " + q + " --dump " + (if (links) "links" else "text") + " --timeout 30 2>&1"
         val (code, out) = Linux.exec(cmd, 600) { ToolRun.live(it) }
         val body = out.trim()
-        if (code == 0 && body.length >= 80) return "Scraped with Obscura (headless browser in Kairo Linux): " + url + "\n\n" + body.take(12000)
+        if (code == 0 && body.length >= 80) return "Scraped with Obscura (headless browser in Axion Linux): " + url + "\n\n" + body.take(12000)
         val why = when {
             body.contains("KAIRO_OBSCURA_UNSUPPORTED_ARCH") -> "no Obscura build for this CPU"
             else -> "exit " + code + (if (body.isNotBlank()) ": " + body.takeLast(300) else "")
@@ -289,7 +290,7 @@ object AgentTools26 {
             ToolRun.schema("url_or_search" to "str:Full https URL, a domain, or search words"), "Web") { a ->
             withContext(Dispatchers.Main) { Web.open(a.getString("url_or_search")) }
             "Opened in " + Brand.NAME + " Browser: " + Web.resolve(a.getString("url_or_search")) },
-        ToolDef("browser_scrape", "Render a JavaScript-heavy page with Obscura, a real headless browser inside Kairo Linux, and return its text (or its links). Use when web_fetch returns almost nothing or the page needs JavaScript. First use installs Obscura into Kairo Linux (about 70 MB download).",
+        ToolDef("browser_scrape", "Render a JavaScript-heavy page with Obscura, a real headless browser inside Axion Linux, and return its text (or its links). Use when web_fetch returns almost nothing or the page needs JavaScript. First use installs Obscura into Axion Linux (about 70 MB download).",
             ToolRun.schema("url" to "str:Full https URL", "links" to "bool:true to return the page links instead of text", required = listOf("url")), "Web", "ask") { a ->
             withContext(Dispatchers.IO) { scrape(a.getString("url"), a.optBoolean("links")) } },
     )

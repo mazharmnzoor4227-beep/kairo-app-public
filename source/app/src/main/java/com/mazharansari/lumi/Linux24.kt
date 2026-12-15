@@ -18,7 +18,7 @@ import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 
 /**
- * 2.4: Kairo's own Linux environment (Alpine Linux inside PRoot), like UserLAnd / AnLinux. No Termux needed.
+ * 2.4: Axion's own Linux environment (Alpine Linux inside PRoot), like UserLAnd / AnLinux. No Termux needed.
  * PRoot (GPL-2.0) and its loaders ship as lib*.so in jniLibs so they are extracted to nativeLibraryDir and executable.
  */
 object Linux {
@@ -412,7 +412,7 @@ object Linux {
             if (cancelled) return 1 to "Cancelled while waiting for another package install to finish."
             if (!announced) { announced = true; onLine?.invoke("Waiting for another package install to finish…") }
             if (System.currentTimeMillis() > waitEnd)
-                return 1 to "Another package install is still running in Kairo Linux. Wait for it to finish, then try again."
+                return 1 to "Another package install is still running in Axion Linux. Wait for it to finish, then try again."
         }
         try {
             for (attempt in 0..3) {
@@ -444,7 +444,7 @@ object Linux {
     }
 }
 
-/** Developer tools that live inside Kairo's Linux.
+/** Developer tools that live inside Axion's Linux.
  *  [slug] is the LogoTile brand slug ("" = clean icon tile), [bin] the real command(s) that must exist.
  *  Check commands never pipe into head: a pipe returns head's exit code 0 even when the tool is missing,
  *  which used to show a fake "Installed · /bin/sh: curl: not found". */
@@ -537,9 +537,9 @@ object LinuxTools {
         return when {
             "unable to lock database" in low || "resource temporarily unavailable" in low ->
                 "Another package install was still running. Wait a moment and tap Install again."
-            "permission denied" in low -> "Kairo Linux could not write its package files. Tap Install again — the folders are repaired automatically before each install."
+            "permission denied" in low -> "Axion Linux could not write its package files. Tap Install again — the folders are repaired automatically before each install."
             "no space" in low -> "Not enough free space on the phone. Free some space and try again."
-            "unable to select packages" in low || "no such package" in low -> "This package is not available for Kairo Linux."
+            "unable to select packages" in low || "no such package" in low -> "This package is not available for Axion Linux."
             "temporary error" in low || "could not resolve" in low || "connection" in low || "timed out" in low || "fetch" in low ->
                 "Download failed. Check your internet connection and try again."
             else -> "Install failed. The log below has the details."
@@ -726,7 +726,7 @@ object LinuxTools {
 
 
 /**
- * Sculta (fast 3D render) inside Kairo Linux: the official static musl binary from the latest
+ * Sculta (fast 3D render) inside Axion Linux: the official static musl binary from the latest
  * GitHub release of wrong-nebula/sculta, installed as /usr/local/bin/forma (with a sculta symlink).
  * The binary is called forma (it prints "forma x.y.z"); newer releases may rename the archive and
  * binary to sculta, so the asset and the extracted binary are matched by either name and the
@@ -741,7 +741,7 @@ object Sculta {
     fun latest(): Release? {
         if (Linux.abi != "arm64-v8a") return null
         val c = Linux.get(API).apply {
-            setRequestProperty("User-Agent", "Kairo")
+            setRequestProperty("User-Agent", "Axion")
             setRequestProperty("Accept", "application/vnd.github+json")
         }
         if (c.responseCode !in 200..299) { c.disconnect(); return null }
@@ -763,7 +763,7 @@ object Sculta {
     /** Downloads and installs the latest forma. Progress is reported for the tool row. Returns ok to plain-words error. */
     suspend fun install(onProgress: (Float, String) -> Unit): Pair<Boolean, String?> = withContext(Dispatchers.IO) {
         Linux.refresh()
-        if (!Linux.installed) return@withContext false to "Set up Kairo Linux first, then install Sculta."
+        if (!Linux.installed) return@withContext false to "Set up Axion Linux first, then install Sculta."
         if (Linux.abi != "arm64-v8a") return@withContext false to "Sculta is 64-bit only; this phone is " + Linux.abi + ", so it cannot run here."
         runCatching {
             onProgress(0.02f, "Asking GitHub for the latest Sculta release…")
@@ -785,7 +785,7 @@ object Sculta {
                 if (got != rel.sha256) { tar.delete(); error("Checksum mismatch, the download was damaged. Tap Install again; it will download fresh.") }
                 LinuxTools.say("SHA-256 verified against GitHub's release digest.")
             }
-            onProgress(0.92f, "Installing forma into Kairo Linux…")
+            onProgress(0.92f, "Installing forma into Axion Linux…")
             val staging = File(Linux.base, "sculta-staging").apply { deleteRecursively(); mkdirs() }
             tar.inputStream().use { Linux.extractTarGz(it, staging) { if (Linux.cancelled) error("Cancelled") } }
             val extracted = staging.walkTopDown().firstOrNull { it.isFile && (it.name == "forma" || it.name == "sculta") }
@@ -811,22 +811,22 @@ object Sculta {
     }
 }
 
-/** Agent tools that run commands in Kairo's Linux. */
+/** Agent tools that run commands in Axion's Linux. */
 object LinuxAgent {
     fun tools(): List<ToolDef> {
         val g = "Linux"
         return listOf(
-            ToolDef("linux_shell", "Run a shell command inside Kairo's own Linux (Alpine) on the phone, e.g. apk add, git, node, npm, python3, pip, curl. /projects is the app's home folder with the user's projects. Returns the output. For fast 3D models and renders use Sculta when it is installed (check: forma --version): write a .forma script, then run: forma eval --strict --out model.glb --render model.png model.forma — it exports the GLB and renders a PNG with no GPU. If forma is missing, ask the user to install Sculta in Settings, Developer tools.",
+            ToolDef("linux_shell", "Run a shell command inside Axion's own Linux (Alpine) on the phone, e.g. apk add, git, node, npm, python3, pip, curl. /projects is the app's home folder with the user's projects. Returns the output. For fast 3D models and renders use Sculta when it is installed (check: forma --version): write a .forma script, then run: forma eval --strict --out model.glb --render model.png model.forma — it exports the GLB and renders a PNG with no GPU. If forma is missing, ask the user to install Sculta in Settings, Developer tools.",
                 ToolRun.schema("command" to "str:Shell command to run", required = listOf("command")), g, "ask") { a ->
                 Linux.refresh()
-                if (!Linux.installed) "Kairo Linux is not set up yet. Ask the user to open Settings, Developer tools and tap Set up Linux."
+                if (!Linux.installed) "Axion Linux is not set up yet. Ask the user to open Settings, Developer tools and tap Set up Linux."
                 else { val cmd = a.getString("command"); val (c, o) = Linux.exec(cmd, 600) { ToolRun.live(it) }; ProjectMeta.cmd(Projects.last ?: Projects.current, cmd, c, o); "exit " + c + "\n" + o.takeLast(12000) } },
-            ToolDef("sculta_render", "Make a REAL 3D model and render with Sculta (forma) inside Kairo Linux, then show it in the chat as a rotatable 3D preview card plus a rendered PNG. Use this for EVERY 3D request: objects, products, stands, parts, logos in 3D, scenes. You write the forma script yourself. Forma language: parts are named shapes combined with pipes. Primitives: box(w,d,h), cyl(r,h), cone(r1,r2,h), sphere(r), torus(R,r); place with at=(x,y,z) inside the primitive; material: | mat(\"name\", color=(r,g,b) 0..1, metallic=0..1, roughness=0..1); combine: a | add(b) | cut(c); repeat: fin | radial(4, r=0.0, axis=z). Example rocket: body = cyl(0.5, 2.2) | mat(\"white\", color=(0.92,0.92,0.95), metallic=0.1, roughness=0.4) / nose = cone(0.5, 0.02, 0.9, at=(0,0,1.55)) | mat(\"red\", color=(0.85,0.15,0.15), metallic=0.2, roughness=0.4) / rocket = body | add(nose). The LAST named part is exported (all parts with scene=true). Z is up. If Sculta or Linux is not installed yet, this tool installs it automatically first (about 1.3 MB) — never tell the user to install it manually. After it succeeds, mention the exact /projects paths it returns, each on its own line, so the 3D card and render appear in the chat.",
+            ToolDef("sculta_render", "Make a REAL 3D model and render with Sculta (forma) inside Axion Linux, then show it in the chat as a rotatable 3D preview card plus a rendered PNG. Use this for EVERY 3D request: objects, products, stands, parts, logos in 3D, scenes. You write the forma script yourself. Forma language: parts are named shapes combined with pipes. Primitives: box(w,d,h), cyl(r,h), cone(r1,r2,h), sphere(r), torus(R,r); place with at=(x,y,z) inside the primitive; material: | mat(\"name\", color=(r,g,b) 0..1, metallic=0..1, roughness=0..1); combine: a | add(b) | cut(c); repeat: fin | radial(4, r=0.0, axis=z). Example rocket: body = cyl(0.5, 2.2) | mat(\"white\", color=(0.92,0.92,0.95), metallic=0.1, roughness=0.4) / nose = cone(0.5, 0.02, 0.9, at=(0,0,1.55)) | mat(\"red\", color=(0.85,0.15,0.15), metallic=0.2, roughness=0.4) / rocket = body | add(nose). The LAST named part is exported (all parts with scene=true). Z is up. If Sculta or Linux is not installed yet, this tool installs it automatically first (about 1.3 MB) — never tell the user to install it manually. After it succeeds, mention the exact /projects paths it returns, each on its own line, so the 3D card and render appear in the chat.",
                 ToolRun.schema("project" to "str:Project folder name, e.g. rocket-3d", "name" to "str:Model name without extension, e.g. rocket", "forma_code" to "str:Complete forma script with named parts; last part is the model", "scene" to "bool:true to export all named parts as a scene", required = listOf("project", "name", "forma_code")), "3D", "ask") { a ->
                 val proj = ProjectMeta.key(a.getString("project")); val name = a.getString("name").replace(Regex("[^A-Za-z0-9._-]"), "-").removeSuffix(".glb").ifBlank { "model" }
                 withContext(Dispatchers.IO) {
                     Linux.refresh()
-                    if (!Linux.installed) { ToolRun.live("Setting up Kairo Linux…"); if (!Linux.setup()) return@withContext "Could not set up Kairo Linux for Sculta. Check internet and try again." }
+                    if (!Linux.installed) { ToolRun.live("Setting up Axion Linux…"); if (!Linux.setup()) return@withContext "Could not set up Axion Linux for Sculta. Check internet and try again." }
                     if (Linux.exec("command -v forma", 30).first != 0) {
                         ToolRun.live("Installing Sculta (fast 3D render)…")
                         val (ok, err) = Sculta.install { _, what -> ToolRun.live(what) }
@@ -860,7 +860,7 @@ object LinuxAgent {
     }
 }
 
-/** Preview and live link inside Kairo Linux: Node projects run their dev server there; cloudflared runs there for public links. */
+/** Preview and live link inside Axion Linux: Node projects run their dev server there; cloudflared runs there for public links. */
 object LinuxPreview {
     const val DEV_PORT = 8791
     private var dev: Process? = null
@@ -882,25 +882,25 @@ object LinuxPreview {
         val cmd = if (script != null) "npm run " + script + " -- --host 127.0.0.1 --port " + DEV_PORT
             else "npx --yes serve -l " + DEV_PORT + " ."
         val full = "cd /projects/" + qq(project) + " && (test -d node_modules || npm install) && PORT=" + DEV_PORT + " HOST=127.0.0.1 " + cmd
-        status = "Starting the dev server in Kairo Linux…"
+        status = "Starting the dev server in Axion Linux…"
         dev = Linux.process(full)
         Thread { runCatching { dev?.inputStream?.bufferedReader()?.forEachLine { } } }.apply { isDaemon = true; start() }
         for (i in 0 until 90) {
-            if (runCatching { java.net.Socket("127.0.0.1", DEV_PORT).close(); true }.getOrDefault(false)) { devPort = DEV_PORT; status = "Dev server running in Kairo Linux on port " + DEV_PORT; return DEV_PORT }
+            if (runCatching { java.net.Socket("127.0.0.1", DEV_PORT).close(); true }.getOrDefault(false)) { devPort = DEV_PORT; status = "Dev server running in Axion Linux on port " + DEV_PORT; return DEV_PORT }
             if (dev?.isAlive != true) break
             Thread.sleep(1000)
         }
-        status = "The dev server did not start in Kairo Linux; showing the static files instead."; stopDev(); return null
+        status = "The dev server did not start in Axion Linux; showing the static files instead."; stopDev(); return null
     }
     fun stopDev() { runCatching { dev?.destroyForcibly() }; dev = null; devPort = null }
 
-    /** Public link through cloudflared inside Kairo Linux, pointing at [port] on the phone. */
+    /** Public link through cloudflared inside Axion Linux, pointing at [port] on the phone. */
     fun startTunnel(port: Int): String {
         Linux.refresh()
-        if (!Linux.installed) return "Set up Kairo Linux first: Settings, Developer tools, Set up Linux."
-        status = "Preparing cloudflared in Kairo Linux…"
+        if (!Linux.installed) return "Set up Axion Linux first: Settings, Developer tools, Set up Linux."
+        status = "Preparing cloudflared in Axion Linux…"
         if (Linux.exec("command -v cloudflared", 20).first != 0) {
-            status = "Installing cloudflared in Kairo Linux…"
+            status = "Installing cloudflared in Axion Linux…"
             Linux.ensureLatestRepos(); Linux.prepareApk()
             // exec() serializes apk app-wide and retries on a busy database lock, so this no
             // longer collides with an agent/Developer-tools install running at the same time.
@@ -950,18 +950,18 @@ object LinuxPreview {
     }
 }
 
-/** Local (stdio) MCP servers bridged to Streamable HTTP on localhost by supergateway, running inside Kairo Linux. */
+/** Local (stdio) MCP servers bridged to Streamable HTTP on localhost by supergateway, running inside Axion Linux. */
 object LinuxMcp {
     private val procs = HashMap<Int, Process>()
     fun start(cmd: String, port: Int): String {
         Linux.refresh()
-        if (!Linux.installed) return "Set up Kairo Linux first: Settings, Developer tools, Set up Linux."
+        if (!Linux.installed) return "Set up Axion Linux first: Settings, Developer tools, Set up Linux."
         if (Linux.exec("command -v node", 20).first != 0) {
             Linux.ensureLatestRepos(); Linux.prepareApk()
             val r = Linux.exec("apk add --no-cache --upgrade nodejs npm 2>&1", 900)
             if (Linux.exec("command -v node", 20).first != 0) {
                 Diag.log("node install failed: " + r.second.takeLast(500))
-                return "Could not install Node.js in Kairo Linux. Check your internet connection and try again."
+                return "Could not install Node.js in Axion Linux. Check your internet connection and try again."
             }
         }
         runCatching { procs[port]?.destroyForcibly() }
@@ -974,7 +974,7 @@ object LinuxMcp {
             Thread.sleep(1000)
         }
         Diag.log("mcp bridge did not start: " + runCatching { log.readText().takeLast(500) }.getOrDefault(""))
-        return "The MCP bridge did not start in Kairo Linux. Try again in a moment."
+        return "The MCP bridge did not start in Axion Linux. Try again in a moment."
     }
 }
 
@@ -988,7 +988,7 @@ class CountingInputStream(private val inner: InputStream) : InputStream() {
 }
 
 /**
- * Google Antigravity CLI (agy) inside Kairo Linux.
+ * Google Antigravity CLI (agy) inside Axion Linux.
  *
  * Why this can work at all: Google's official installer (antigravity.google/cli/install.sh) detects musl
  * and downloads an official `linux_arm64_musl` build, so no Debian/glibc rootfs is needed. That build is
@@ -1002,7 +1002,7 @@ class CountingInputStream(private val inner: InputStream) : InputStream() {
  *
  * Honest limits: the tarball is about 100 MB (about 280 MB unpacked) — that is Google's binary size, it
  * cannot be made small; the download is parallel + resumable so an interruption does not restart it.
- * Antigravity needs an eligible Google account; if Google refuses the account, nothing in Kairo can
+ * Antigravity needs an eligible Google account; if Google refuses the account, nothing in Axion can
  * change that, and this code never claims "connected" — sign-in state comes only from `agy login --status`.
  */
 object Antigravity {
@@ -1068,7 +1068,7 @@ object Antigravity {
     suspend fun install(): Boolean = withContext(Dispatchers.IO) {
         if (busy || Linux.busy) return@withContext false
         Linux.refresh()
-        if (!Linux.installed) { step = "Set up Kairo Linux first (about 4 MB), then install Antigravity."; return@withContext false }
+        if (!Linux.installed) { step = "Set up Axion Linux first (about 4 MB), then install Antigravity."; return@withContext false }
         if (Linux.abi != "arm64-v8a") { step = "Antigravity CLI is 64-bit only; this phone is " + Linux.abi + ", so it cannot run here."; return@withContext false }
         busy = true; Linux.cancelled = false; progress = 0f; log.clear()
         val ok = runCatching {
@@ -1099,7 +1099,7 @@ object Antigravity {
             val got = md.digest().joinToString("") { "%02x".format(it) }
             if (got != sha512) { tar.delete(); partialFor.delete(); error("Checksum mismatch, the download was damaged. Tap Install again; it will download fresh.") }
             say("SHA-512 verified against Google's manifest.")
-            step = "Installing agy into Kairo Linux…"
+            step = "Installing agy into Axion Linux…"
             val staging = File(Linux.base, "agy-staging").apply { deleteRecursively(); mkdirs() }
             val counting = CountingInputStream(tar.inputStream()); val tarLen = tar.length().coerceAtLeast(1)
             counting.use { Linux.extractTarGz(it, staging) { if (Linux.cancelled) error("Cancelled"); val f = (counting.count.toFloat() / tarLen).coerceIn(0f, 1f); progress = 0.85f + 0.1f * f; step = "Installing agy… " + (f * 100).toInt() + "%" } }
@@ -1139,7 +1139,7 @@ object Antigravity {
         }
         step = when (signedIn) {
             true -> "Signed in to Antigravity (agy confirmed it)."
-            false -> "Not signed in yet. Tap Sign in and paste the code Google gives you. If Google says the account is not eligible, that is Google's decision and Kairo cannot bypass it."
+            false -> "Not signed in yet. Tap Sign in and paste the code Google gives you. If Google says the account is not eligible, that is Google's decision and Axion cannot bypass it."
             else -> "agy could not report sign-in state on this version. Run: agy models — if it lists models, you are signed in."
         }
         say(step)
@@ -1169,8 +1169,8 @@ object Antigravity {
     }
 
     /**
-     * One real chat reply through `agy -p "<prompt>"` in Kairo Linux. No streaming: the caller shows
-     * the whole reply when this returns. Kairo's tool/agent loop does not run on this route.
+     * One real chat reply through `agy -p "<prompt>"` in Axion Linux. No streaming: the caller shows
+     * the whole reply when this returns. Axion's tool/agent loop does not run on this route.
      * The prompt travels through a temp file (`agy -p "$(cat …)"`) so quotes, $ and backticks in the
      * conversation can never break or inject into the shell command; stdout/stderr go to temp files
      * so progress/warning lines never pollute the reply. Temp files are always deleted.
@@ -1179,7 +1179,7 @@ object Antigravity {
      * Headless agy auto-denies any tool that needs permission (screenshot 2026-12-14:
      * builder bot game, "command permission auto-denied", exit 0, no output). The app
      * itself writes the allow-rules agy asks for, merged into its real settings file
-     * (~/.gemini/antigravity-cli/settings.json inside Kairo Linux), preserving every
+     * (~/.gemini/antigravity-cli/settings.json inside Axion Linux), preserving every
      * other setting. Scope is this phone's Linux sandbox and the /projects workspace;
      * the build prompt additionally forbids touching anything outside the project.
      */
@@ -1218,7 +1218,7 @@ object Antigravity {
 
     suspend fun chat(system: String, history: List<Pair<String, Any>>, buildProject: String? = null, onProgress: ((String) -> Unit)? = null): String {
         Linux.refresh(); refresh()
-        if (!Linux.installed) error("Kairo Linux is not set up yet, so Antigravity cannot run.")
+        if (!Linux.installed) error("Axion Linux is not set up yet, so Antigravity cannot run.")
         if (!bin.exists()) error("Antigravity CLI is not installed yet.")
         // No stale signedIn pre-block: the user may have signed in through the
         // Terminal since the last probe. agy itself is the judge; an auth failure
@@ -1236,7 +1236,7 @@ object Antigravity {
                         when (part.optString("type")) {
                             "text" -> append(part.optString("text"))
                             "image_url", "image" -> {
-                                // agy is multimodal: write the image into Kairo Linux
+                                // agy is multimodal: write the image into Axion Linux
                                 // and tell it to read that file (real vision route).
                                 val url = part.optJSONObject("image_url")?.optString("url").orEmpty()
                                 val b64 = url.substringAfter("base64,", "")
@@ -1284,9 +1284,12 @@ object Antigravity {
                     // auto-denies a tool (jetski notice / empty output), attempt 2
                     // auto-approves tools for this run only. The user never sees the
                     // technical permission error either way.
-                    for (attempt in if (buildProject != null) 0..1 else 0..0) {
-                        val flags = if (attempt == 0) "--mode accept-edits "
-                            else "--dangerously-skip-permissions "
+                    // One attempt only: accept-edits then a retry burned 75s+75s
+                    // of silent Thinking. Build runs in the sandbox project with
+                    // allow-rules, so skip-permissions goes first.
+                    for (attempt in 0..0) {
+                        val flags = if (buildProject != null) "--dangerously-skip-permissions "
+                            else "--mode accept-edits "
                         // Watchdog (Mazhar 2026-12-15): agy build sat silent 2m+.
                         // Live progress every 10s (elapsed + real files created);
                         // hard cap 75s build / 60s chat, then the caller falls
@@ -1305,7 +1308,7 @@ object Antigravity {
                         }.apply { isDaemon = true; start() }
                         val r = try { Linux.exec(
                             cwd + "agy " + flags + "-p \"\$(cat /tmp/" + tag + ".prompt)\" < /dev/null > /tmp/" + tag + ".out 2> /tmp/" + tag + ".err",
-                            if (buildProject != null) 75 else 60, track = { proc = it }) }
+                            if (buildProject != null) 110 else 45, track = { proc = it }) }
                         finally { watcher.interrupt() }
                         code = r.first
                         if (code == -2) error(chatError(-2, ""))
@@ -1319,9 +1322,8 @@ object Antigravity {
                         }
                         val denied = (out + err).lowercase().let {
                             "jetski" in it || "auto-denied" in it || "no output produced" in it }
-                        if (denied && attempt == 0) { out = ""; continue }
                         if (denied) error("Antigravity could not run that here.")
-                        if (out.isNotBlank() || attempt == if (buildProject != null) 1 else 0) break
+                        if (out.isNotBlank()) break
                     }
                     if (out.isBlank()) error(chatError(code, err.ifBlank { "agy returned an empty reply." }))
                     // A real agy reply is itself proof of sign-in (covers versions whose
@@ -1428,9 +1430,9 @@ object Antigravity {
         loginStep = when {
             signedIn == true -> "Signed in to Antigravity (agy confirmed it)."
             loginLastError.isNotBlank() -> loginLastError
-            signedIn == false -> "Not signed in. Tap Sign in and paste the code Google gives you. If Google says the account is not eligible, that is Google's decision and Kairo cannot bypass it." +
+            signedIn == false -> "Not signed in. Tap Sign in and paste the code Google gives you. If Google says the account is not eligible, that is Google's decision and Axion cannot bypass it." +
                 (if (exit != 0) " (agy login exited with code " + exit + ".)" else "")
-            else -> "agy could not report sign-in state on this version, so Kairo cannot confirm you are signed in. Run: agy models — if it lists models, you are signed in."
+            else -> "agy could not report sign-in state on this version, so Axion cannot confirm you are signed in. Run: agy models — if it lists models, you are signed in."
         }
         say(loginStep)
         loginUrl = ""; loginUrlScore = 0; loginProc = null; loginBusy = false
@@ -1444,7 +1446,7 @@ object Antigravity {
     suspend fun startLogin() = withContext(Dispatchers.IO) {
         if (loginBusy || loginProc?.isAlive == true) return@withContext
         Linux.refresh(); refresh()
-        if (!Linux.installed) { loginDone = false; loginStep = "Set up Kairo Linux first (about 4 MB), then sign in to Antigravity."; return@withContext }
+        if (!Linux.installed) { loginDone = false; loginStep = "Set up Axion Linux first (about 4 MB), then sign in to Antigravity."; return@withContext }
         if (!bin.exists()) { loginDone = false; loginStep = "Install the Antigravity CLI first, then sign in."; return@withContext }
         if (busy) { loginStep = "Wait for the Antigravity install to finish, then sign in."; return@withContext }
         val gen = ++loginGen

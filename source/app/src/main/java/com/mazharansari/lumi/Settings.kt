@@ -66,21 +66,46 @@ fun SettingsScreen() {
                     Text(S.fullName.ifBlank { "Your profile" }, color = p.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold); Text("Edit profile, photo and name", color = p.muted, fontSize = 13.sp)
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(Tok.r(14.dp))).background(p.card).padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Ic.Key, null, tint = p.text, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(if (S.providerKeys.isEmpty()) "Connect a free AI key" else "${S.providerKeys.size} provider${if (S.providerKeys.size > 1) "s" else ""} connected",
+                        color = p.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (S.providerKeys.isEmpty()) "Gemini, Groq, OpenRouter & more" else "Auto-switch when a limit hits", color = p.muted, fontSize = 13.sp)
+                }
+                Box(Modifier.height(30.dp).clip(RoundedCornerShape(8.dp)).background(p.text).clickable { go("providers") }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                    Text(if (S.providerKeys.isEmpty()) "Connect" else "Manage", color = p.onText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+            SectionLabel("AI and connections")
+            Group {
+                SRow("Providers", Ic.Key, sub = "Gemini, OpenRouter, Grok keys — add several, auto-switch on limits",
+                    value = if (S.providerKeys.isEmpty()) null else "${S.providerKeys.size} connected") { go("providers") }; Hair()
+                SRow("Antigravity", Ic.AutoAwesome, sub = "Google accounts, auto-switch on limits") { go("antigravity") }; Hair()
+                SRow("Connectors", Ic.Hub) { go("connectors") }; Hair()
+                SRow("Skills", Ic.AutoAwesome, value = Skills.list.size.takeIf { it > 0 }?.toString()) { go("skills") }; Hair()
+            }
+            SectionLabel("Developer")
+            Group {
+                SRow("Developer tools", Ic.Code, sub = "Linux · Python, Node, C++, PHP…") { go("devtools") }; Hair()
+                SRow("Terminal", Ic.Terminal, sub = "Linux shell — run commands yourself") { go("terminal") }
+            }
             SectionLabel("Appearance")
             Group {
-                SRow("Customize", Ic.Palette, sub = "Theme, colours, fonts, bots, header avatar, motion") { go("customize") }
-                SRow("Your ${Brand.NAME}", Ic.AutoAwesome) { go("assistant") }
-                SRow("Capabilities", Ic.Tune) { go("capabilities") }
-                SRow("Notifications", Ic.NotificationsNone) { go("notifications") }
+                SRow("Customize", Ic.Palette, sub = "Theme, colours, fonts, bots, header avatar, motion") { go("customize") }; Hair()
+                SRow("Your ${Brand.NAME}", Ic.AutoAwesome) { go("assistant") }; Hair()
                 SRow(Brand.NAME + " Browser", Ic.Globe, sub = "Theme, address bar, home page, search engine") { go("browsercustomize") }
-                SRow("Privacy", Ic.Shield) { go("privacy") }
-                }
-            SectionLabel("AI and connections")
-            Group { SRow("Providers", Ic.Key, value = if (S.providerKeys.isEmpty()) null else "${S.providerKeys.size} connected") { go("providers") }; SRow("Connectors", Ic.Hub) { go("connectors") }; SRow("Skills", Ic.AutoAwesome, value = Skills.list.size.takeIf { it > 0 }?.toString()) { go("skills") }; SRow("MCP servers", Ic.Link, value = Mcp.servers.size.takeIf { it > 0 }?.toString()) { go("mcp") }; SRow("Workflow", Ic.Hub, sub = "How the app works and connects") { go("workflow") }; SRow("Developer tools", Ic.Code) { go("devtools") } }
+            }
             SectionLabel("App")
             Group {
+                SRow("Capabilities", Ic.Tune) { go("capabilities") }; Hair()
+                SRow("Notifications", Ic.NotificationsNone) { go("notifications") }; Hair()
+                SRow("Privacy", Ic.Shield) { go("privacy") }; Hair()
+                SRow("Voice and dictation", Ic.GraphicEq) { go("voice") }; Hair()
                 SRow("App", Ic.PhoneAndroid) { go("app") }
-                SRow("Voice and dictation", Ic.GraphicEq) { go("voice") }
             }
         }
     }
@@ -192,7 +217,7 @@ fun SettingsPage(key: String) {
                 }
             } }
         "agents" -> AgentsPage()
-        "workflow" -> WorkflowPage()
+        "antigravity" -> AntigravityPage()
         "providers" -> ProvidersPage()
         "diagnostics" -> DiagnosticsPage()
         "approvals" -> ApprovalsPage()
@@ -209,7 +234,7 @@ fun SettingsPage(key: String) {
         "codeview" -> CodeViewerPage25()
         "projectfiles" -> ProjectFilesPage()
         "customize" -> CustomizePage()
-        else -> Page(key) {}
+        else -> if (key.startsWith("connector:")) ConnectorDetailPage(key.removePrefix("connector:")) else Page(key) {}
     }
     choice?.let { (t, k, o) -> ChoiceSheet(t, k, o, defs) { choice = null } }
 }
@@ -238,6 +263,7 @@ fun ProvidersPage() {
     // Mistral/Cohere/Together keys have no identifying prefix and "sk-" can be OpenAI or DeepSeek:
     // those are never guessed - the user picks the provider, then the key is verified with it.
     var picked by remember { mutableStateOf<String?>(null) }
+    var pq by remember { mutableStateOf("") }
     val autoId = if (key.isBlank()) null else S.detectKnown(key)
     val ambiguous = key.isNotBlank() && autoId == null
     val detected = S.providers.firstOrNull { it.id == (picked ?: autoId ?: if (key.trim().startsWith("sk-")) "openai" else null) }
@@ -252,8 +278,8 @@ fun ProvidersPage() {
             val k = key.trim()
             Llm.verify(d.id, if (d.id == "ollama") "" else k, if (d.id == "ollama") k else base)
                 .onSuccess { models ->
-                    if (Vault.key(d.id) != null && Vault.key(d.id) != k && d.id != "custom" && d.id != "ollama") { if (Vault.addExtra(d.id, k)) { Toasts.show(d.name + ": added as account " + Vault.keys(d.id).size + ". Requests rotate on rate limits."); key = "" } else error = "This key is already saved." }
-                    else if (Vault.put(d.id, k, base)) { h(Fx.H.MEDIUM); Fx.chime(); open = d.id
+                    if (Vault.key(d.id) != null && Vault.key(d.id) != k && d.id != "custom" && d.id != "ollama") { if (Vault.addExtra(d.id, k)) { Llm.keyState[d.id] = "verified"; Toasts.show(d.name + ": added as account " + Vault.keys(d.id).size + ". Requests rotate on rate limits."); key = "" } else error = "This key is already saved." }
+                    else if (Vault.put(d.id, k, base)) { Llm.keyState[d.id] = "verified"; h(Fx.H.MEDIUM); Fx.chime(); open = d.id
                         if (models.isNotEmpty()) Llm.put(d.id, models)
                         Toasts.show("Connected · " + d.name + if (models.isNotEmpty()) " · " + models.size + (if (d.id in Llm.PAID_ONLY) " paid models" else " free models") else "")
                         key = ""; base = "" } else error = "Secure storage is unavailable on this device."
@@ -262,15 +288,17 @@ fun ProvidersPage() {
             connecting = null }
     }
     keysFor?.let { ProviderKeysSheet(it) { keysFor = null } }
+    // Fresh check on open: a revoked/expired key must stop saying Connected.
+    LaunchedEffect(Unit) { Llm.verifySaved() }
     Page("Providers") {
         Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(Tok.r(22.dp))).background(p.card).clickable { OpenRouterAuth.start(ctx) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(if (OpenRouterAuth.busy) "Waiting for OpenRouter" else if (Vault.key("openrouter") != null) "OpenRouter connected" else "Sign in with OpenRouter", color = p.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (OpenRouterAuth.busy) "Waiting for OpenRouter" else when (Llm.keyState["openrouter"]) { "verified" -> "OpenRouter connected"; "checking" -> "OpenRouter — checking saved key…"; "rejected" -> "OpenRouter key rejected — sign in again"; "unreachable" -> "OpenRouter — could not check (internet?)"; else -> "Sign in with OpenRouter" }, color = p.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 Text("One tap, no copying keys. Uses OpenRouter's official sign-in; the key it creates is saved on this phone.", color = p.muted, fontSize = 13.sp)
             }
             Icon(Ic.OpenInNew, null, tint = p.muted, modifier = Modifier.size(20.dp))
         }
-        Text("Paste any API key here (sk-, sk-ant-, gsk_, AIza, sk-or-, xai-, pplx-, csk-) or tap a provider below. Keys with a known prefix are detected automatically; Mistral, Cohere and Together keys have no prefix, so you will be asked which provider they belong to. Keys are stored encrypted on this device only.", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+        Text("Paste any API key: Axion detects the provider and picks the best model by itself. Add several; when one hits its limit, Axion switches to the next automatically. Keys are stored encrypted on this device only.", color = p.muted, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         Column(Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(Tok.r(22.dp))).background(p.card).padding(16.dp)) {
             OutlinedTextField(key, { key = it.trim(); error = null; picked = null }, Modifier.fillMaxWidth(), label = { Text("API key") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                 shape = RoundedCornerShape(16.dp), colors = fieldColors())
@@ -302,10 +330,21 @@ fun ProvidersPage() {
                     else Text("Connect", color = if (key.isBlank()) p.muted else p.onText, fontSize = 15.sp, fontWeight = FontWeight.Medium) }
             }
         }
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth().height(48.dp).clip(RoundedCornerShape(Tok.r(12.dp))).background(p.card).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Ic.Search, null, tint = p.muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
+            Box(Modifier.weight(1f)) {
+                if (pq.isEmpty()) Text("Search providers", color = p.muted, fontSize = 15.sp)
+                androidx.compose.foundation.text.BasicTextField(pq, { pq = it }, singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(color = p.text, fontSize = 15.sp),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(p.text), modifier = Modifier.fillMaxWidth())
+            }
+        }
         // Connected providers first, then the rest by Free / Paid (Mazhar 2026-12-15).
-        listOf("Connected", "Free", "Paid").forEach { label ->
-            val rows = S.providers.filter { pr -> when (label) {
-                "Connected" -> S.providerKeys[pr.id] != null
+        listOf("Connected", "Needs attention", "Free", "Paid").forEach { label ->
+            val rows = S.providers.filter { pr -> (pq.isBlank() || pr.name.contains(pq, true)) && when (label) {
+                // Connected = provider accepted the key on a fresh check, nothing less.
+                "Connected" -> S.providerKeys[pr.id] != null && Llm.keyState[pr.id] == "verified"
+                "Needs attention" -> S.providerKeys[pr.id] != null && Llm.keyState[pr.id] != "verified"
                 "Free" -> pr.free && S.providerKeys[pr.id] == null
                 else -> !pr.free && S.providerKeys[pr.id] == null } }
             if (rows.isNotEmpty()) {
@@ -319,10 +358,27 @@ fun ProvidersPage() {
                             ProvMark(pr, 42.dp)
                             Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                                 Text(pr.name, color = p.text, fontSize = 16.sp)
-                                Text(if (masked != null) masked + " · tap to add more keys" else if (pr.id == "custom") "Any OpenAI-compatible endpoint" else "Not connected", color = p.muted, fontSize = 13.sp)
+                                if (masked == null && pr.keyUrl.isNotEmpty()) Row(Modifier.clip(RoundedCornerShape(6.dp)).clickable { openUrl(pr.keyUrl) }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Get key", color = Color(0xFF5B8CFF), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    Icon(Ic.OpenInNew, null, tint = Color(0xFF5B8CFF), modifier = Modifier.size(13.dp).padding(start = 3.dp))
+                                    Text("  ·  " + if (pr.free) "free tier" else "paid", color = p.muted, fontSize = 14.sp)
+                                }
+                                Text(if (masked != null) masked + when (Llm.keyState[pr.id]) {
+                                    "verified" -> " · verified just now"
+                                    "checking" -> " · checking with " + pr.name + "…"
+                                    "rejected" -> " · key rejected — tap to fix"
+                                    "unreachable" -> " · could not check — internet?"
+                                    else -> " · not checked yet" }
+                                else if (pr.id == "custom") "Any OpenAI-compatible endpoint" else "Not connected",
+                                color = if (masked != null && Llm.keyState[pr.id] == "rejected") p.danger
+                                    else if (masked != null && Llm.keyState[pr.id] == "verified") p.green else p.muted, fontSize = 13.sp)
                             }
-                            if (masked != null) Text(Vault.keys(pr.id).size.let { if (it > 1) "$it keys" else "1 key" }, color = p.green, fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                                modifier = Modifier.clip(RoundedCornerShape(50)).background(p.green.copy(alpha = 0.14f)).padding(horizontal = 10.dp, vertical = 4.dp))
+                            if (masked != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(Vault.keys(pr.id).size.let { if (it > 1) "$it keys" else "1 key" }, color = p.green, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(p.green.copy(alpha = 0.16f)).padding(horizontal = 8.dp, vertical = 2.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Icon(Ic.CheckCircle, "Connected", tint = p.green, modifier = Modifier.size(20.dp))
+                            } else Text("Connect", color = p.muted, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         }
                         if (open == pr.id) Column(Modifier.padding(start = 64.dp, end = 16.dp, bottom = 14.dp)) {
                             if (masked != null) {
@@ -344,11 +400,13 @@ fun ProvidersPage() {
             }
             }
         }
-    }
         // Coding agents live inside Providers (Mazhar): one clean place for
-        // keys and the agents that use them.
+        // keys and the agents that use them. INSIDE Page: outside it had no
+        // status-bar inset and no scroll, so it overlapped the clock and the
+        // page felt stuck (2.9.20 screenshot).
         SectionLabel("Agents")
         AgentsSection()
+    }
     sheet?.let { id -> S.providers.firstOrNull { it.id == id }?.let { ProviderSheet(it) { sheet = null } } }
 }
 

@@ -72,7 +72,7 @@ fun Favicon(domain: String, size: Dp = 18.dp) {
     }
 }
 
-// ---------------- Kairo Browser (our own browser: home, tabs, customize) ----------------
+// ---------------- Axion Browser (our own browser: home, tabs, customize) ----------------
 class WebTab(val id: Int, start: String) {
     var url by mutableStateOf(start); var title by mutableStateOf(""); var progress by mutableIntStateOf(0)
     var canBack by mutableStateOf(false); var canFwd by mutableStateOf(false); var view: WebView? = null
@@ -80,9 +80,9 @@ class WebTab(val id: Int, start: String) {
 
 /** Every browser setting, saved in S.choice/S.flags (persisted) and applied live. */
 object BrowserPrefs {
-    val engines = listOf("Kairo Search", "Google", "Bing", "Brave", "Mojeek")
+    val engines = listOf("Axion Search", "Google", "Bing", "Brave", "Mojeek")
     val themes = listOf("Match app", "Dark", "Light", "Midnight", "Ocean", "Sunset", "Forest")
-    val homes = listOf("Kairo Home", "Blank", "YouTube", "Wikipedia", "GitHub")
+    val homes = listOf("Axion Home", "Blank", "YouTube", "Wikipedia", "GitHub")
     val textSizes = listOf("85%", "100%", "115%", "130%")
     val barPositions = listOf("Top", "Bottom")
     fun engine() = S.ch("bwEngine", engines[0])
@@ -158,6 +158,17 @@ object Web {
 fun makeWebView(ctx: android.content.Context, tab: WebTab?, desktop: Boolean): WebView = WebView(ctx).apply {
     settings.javaScriptEnabled = true; settings.domStorageEnabled = true; settings.builtInZoomControls = true; settings.displayZoomControls = false
     settings.useWideViewPort = true; settings.loadWithOverviewMode = true
+    // Normal-browser speed (Mazhar: browser bahut slow): full HTTP cache,
+    // database, cookies, hardware rendering, offscreen pre-raster.
+    settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
+    settings.databaseEnabled = true; settings.mediaPlaybackRequiresUserGesture = false
+    settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+    settings.loadsImagesAutomatically = true; settings.blockNetworkImage = false
+    runCatching { settings.safeBrowsingEnabled = true }
+    setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+    runCatching { setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false) }
+    android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+    android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
     if (desktop || S.flag("bwDesktop", false)) settings.userAgentString = Web.DESKTOP_UA
     if (tab != null) BrowserPrefs.applyTo(this)
     webViewClient = object : WebViewClient() {
@@ -170,13 +181,13 @@ fun makeWebView(ctx: android.content.Context, tab: WebTab?, desktop: Boolean): W
         }
     }
     webChromeClient = object : WebChromeClient() {
-        override fun onProgressChanged(view: WebView, p: Int) { tab?.progress = p }
+        override fun onProgressChanged(view: WebView, p: Int) { val cur = tab?.progress ?: 0; if (p == 100 || p == 0 || kotlin.math.abs(p - cur) >= 5) tab?.progress = p }
         override fun onReceivedTitle(view: WebView, t: String?) { tab?.title = t ?: "" }
     }
 }
 
 @Composable
-fun KairoBrowserHome(p: Pal, onGo: (String) -> Unit) {
+fun AxionBrowserHome(p: Pal, onGo: (String) -> Unit) {
     var q by remember { mutableStateOf("") }
     val fm = LocalFocusManager.current
     Column(Modifier.fillMaxSize().background(p.bg).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -264,7 +275,7 @@ fun BrowserPage() {
     Column(Modifier.fillMaxSize().background(p.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
         if (!BrowserPrefs.barBottom()) AddressBar()
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (isHome) KairoBrowserHome(p) { go(it) }
+            if (isHome) AxionBrowserHome(p) { go(it) }
             else key(tab.id) {
                 AndroidView({ c -> (tab.view ?: makeWebView(c, tab, Web.desktop).also { tab.view = it }).also {
                     (it.parent as? android.view.ViewGroup)?.removeView(it)

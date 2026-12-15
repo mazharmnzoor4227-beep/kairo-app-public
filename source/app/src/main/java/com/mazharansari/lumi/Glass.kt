@@ -24,7 +24,7 @@ import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 
-/** Kairo's own spring tokens (2.8). */
+/** Axion's own spring tokens (2.8). */
 object Motion {
     fun <T> settle(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.7f, stiffness = 300f)   // land on a value, one small overshoot
     fun <T> soft(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.8f, stiffness = 250f)     // panels, sheets, big moves

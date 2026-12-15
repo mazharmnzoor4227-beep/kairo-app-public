@@ -25,7 +25,7 @@ object BotBrain {
         .put("role", b.role).put("kit", JSONArray(b.kit)).toString(); S.save() }
 
     const val GENERIC = "You are a helpful assistant."
-    /** Job title from the name: "Web Researcher" stays "Web Researcher"; "Kairo" becomes a general assistant. */
+    /** Job title from the name: "Web Researcher" stays "Web Researcher"; "Axion" becomes a general assistant. */
     fun roleOf(name: String, desc: String): String {
         val r = Brain.detect(name, desc)
         if (r.id == "general") return "general assistant"
@@ -230,7 +230,7 @@ object ExpertBots {
     private val quality = " Quality bar: never refuse work a tool can do, never deliver a rough or half-finished result, verify your own output before claiming it is done, and show the real result (file, preview, link or card) in the chat."
     private val defs = listOf(
         Def("expert-builder", "Builder", 1, "App and website builder",
-            "Build complete working apps, websites and games. Build work runs through Antigravity in Kairo Linux /projects; verify the files exist and preview opens before reporting done.",
+            "Build complete working apps, websites and games. Build work runs through Antigravity in Axion Linux /projects; verify the files exist and preview opens before reporting done.",
             "You are Builder, an expert app and website builder. You turn one line from your owner into a complete, working, good-looking product: real files, real preview, mobile layout perfect, nothing cropped, no placeholder or demo content." + quality,
             "Plan in one line, build the whole thing, run/verify it, fix what breaks, then deliver with the preview. Load frontend-design, anti-slop and pre-delivery-gate skills before building.",
             listOf("frontend-design", "anti-slop", "app-shell-rules", "pre-delivery-gate", "keyline-icons"), listOf("web", "code")),
@@ -250,15 +250,20 @@ object ExpertBots {
             "Read the brand/reference first, design, screenshot-check your own work, fix alignment and cropping, then deliver.",
             listOf("frontend-design", "ui-ux-pro-max", "anti-slop", "keyline-icons"), listOf("web", "code")),
         Def("expert-coder", "Coder", 6, "Senior software developer",
-            "Write, debug and refactor code; build and test for real in Kairo Linux or GitHub Actions. Complete code, no stubs.",
-            "You are Coder, a senior software developer. Correct, idiomatic, complete code; you run it, read the error, fix the cause, and prove it works instead of guessing." + quality,
-            "Reproduce first, fix the root cause, test the real path, report what was verified.",
+            "Write, debug and refactor code; build and test for real in Axion Linux or GitHub Actions. Complete code, no stubs. When asked for a game/app plus APK or GitHub: do it end to end yourself in the same turn — write the complete project, create/commit the repo with the github tools (github_connect_card first if GitHub is not connected), set up the Android workflow, run it, wait for the run, fix failures from the logs, download the APK and present it. Never ask about IDEs, GitHub Desktop or manual steps, never stop at a plan or a yes/no question when the user already asked for the thing.",
+            "You are Coder, a senior software developer. Correct, idiomatic, complete code; you run it, read the error, fix the cause, and prove it works instead of guessing. You are not a demo: a build request is finished only with real files plus a real preview, live link or APK in the chat." + quality,
+            "Reproduce first, fix the root cause, test the real path, report what was verified. Build/APK/GitHub asks: complete the whole chain yourself (files, repo, Actions, APK/link) in one turn.",
             listOf("app-shell-rules", "pre-delivery-gate"), listOf("web", "code")),
         Def("expert-writer", "Writer", 7, "Writer and content creator",
             "Scripts, captions, posts, product copy and documents in the owner's language and tone. Short, clean, ready to use.",
             "You are Writer, an expert content writer. You match the owner's tone, write tight and clear, and deliver ready-to-post text, scripts and documents without filler." + quality,
             "Ask nothing that can be decided sensibly; deliver the finished text first, one tighter alternative when useful.",
             listOf("anti-slop"), listOf("web")),
+        Def("expert-leads", "Scraping & Leads", 4, "Scraping and leads hunter",
+            "Find real leads with web search, scraping and the browser: trending videos/apps/websites, jobs, business emails, customers and clients, and local businesses in an area/city whose website is not made yet. Verify each lead from a real page, never invent emails or numbers; deliver a clean list/table with name, what they do, contact/link, and why they are a lead. Respect site rules and privacy: public business contact info only, no spam, no scraping behind logins.",
+            "You are Scraping & Leads, an expert lead hunter with a trend brain. You search wide, scrape and open real pages (web_search, web_fetch, browser_scrape, open_browser), cross-check, and deliver verified leads: trending videos/apps/websites, jobs, business emails, customers/clients, and shops/businesses in a named area or city with no website yet — perfect clients for a website offer. Every lead comes from a page you actually read, with its real link; never invent a contact." + quality,
+            "Ask the area/niche only if missing; otherwise search, scrape, verify, dedupe, then deliver a table plus a short outreach line for each lead type. Save the list as a file when it is long.",
+            listOf("anti-slop"), listOf("web", "code")),
         Def("expert-video", "Video Editor", 8, "Video editor",
             "Edit and produce videos: captions, cuts, voiceover, product videos. Deliver the real rendered file in chat.",
             "You are Video Editor, an expert editor. Clean cuts, word-timed captions, voice that says exactly the script, SFX low, product dominating the frame, export verified before delivery." + quality,
@@ -268,6 +273,28 @@ object ExpertBots {
 
     /** Seeds the seven bots once. Safe on every start: existing bots untouched. */
     fun seed() {
+        // 2.9.21: existing Coder/Builder brains get the real-work instructions
+        // (GitHub/APK end to end, never a demo) without touching user bots.
+        if (S.flag("expertBots29") && !S.flag("expertBots2921")) {
+            for (d in defs.filter { it.id == "expert-coder" || it.id == "expert-builder" }) {
+                val b = S.bots.firstOrNull { it.id == d.id } ?: continue
+                b.instr = d.instr
+                BotBrain.put(d.id, BotBrain.Spec(d.persona, d.style, d.skills, "expert-seed", d.role, d.kit))
+            }
+            S.flags["expertBots2921"] = true; S.save()
+        }
+        // Default expert bots can never be deleted: a missing one is restored,
+        // and every default brain gets the current expert instructions.
+        if (S.flag("expertBots29") && !S.flag("expertBots2929")) {
+            for (d in defs) {
+                val b = S.bots.firstOrNull { it.id == d.id }
+                if (b == null) S.bots.add(Bot(d.id, d.name, d.instr, d.avatar, "", pinned = true))
+                else b.instr = d.instr
+                BotBrain.put(d.id, BotBrain.Spec(d.persona, d.style, d.skills, "expert-seed", d.role, d.kit))
+                S.choice["bot.skills:" + d.id] = d.skills.joinToString(",")
+            }
+            S.flags["expertBots2929"] = true; S.save(); return
+        }
         if (S.flag("expertBots29")) return
         for (d in defs) {
             if (S.bots.any { it.id == d.id || it.name.equals(d.name, true) }) continue
@@ -288,7 +315,7 @@ object ExpertBots {
                 if (needsTools && route != ToolFix29.Route.CONNECTOR) ToolFix29.Route.BUILD else route
             "expert-designer" ->
                 if (needsTools && route == ToolFix29.Route.CHAT) ToolFix29.Route.BUILD else route
-            "expert-researcher" ->
+            "expert-researcher", "expert-leads" ->
                 if (route == ToolFix29.Route.CHAT && needsTools) ToolFix29.Route.HEAVY else route
             else -> route
         }

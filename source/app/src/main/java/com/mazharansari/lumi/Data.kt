@@ -133,6 +133,7 @@ object S {
     /** New Session (Mazhar 2026-12-15): fresh empty chat for the same bot;
      *  old sessions stay in history. Reuses an already-empty session. */
     fun newBotSession(b: Bot): Chat = chats.firstOrNull { it.botId == b.id && it.msgs.isEmpty() }
+        ?.also { it.updated = System.currentTimeMillis(); save() }
         ?: Chat("bot:" + b.id + ":" + System.currentTimeMillis().toString(36), b.name, botId = b.id,
             updated = System.currentTimeMillis()).also { chats.add(it); save() }
     /** Every session that has run: main chats + all bot sessions, newest first. */
@@ -280,6 +281,12 @@ object S {
             val smallTalk = plainCurrent && prompt.trim().length <= 40 &&
                 Regex("(?i)^(hi+|hello|hey|salam|assalam.*|aoa|thanks|thank you|shukriya|ok|okay|theek hai|acha|good (morning|evening|night)|kya haal.*|kaise ho.*)[!. ]*$")
                     .matches(prompt.trim())
+            // Fresh plain ask ("yaar tum kya kam kar sakte ho"): self-contained,
+            // no continuation words -> NO old chat/memory/connector context at
+            // all. Old Notion/Hugging Face turns leaked into exactly this.
+            val continuation = Regex("(?i)\\b(aur|phir|us|usi|is|isi|ye|yeh|wo|woh|wahi|continue|again|more|bhi|same|previous|purana|upar|neeche)\\b")
+                .containsMatchIn(prompt)
+            val freshPlain = plainCurrent && !continuation && prompt.trim().length <= 300
             // After a restart agy sign-in state is unknown until probed; probe once when
             // it could be the route (build/connector work, explicit pick, no provider).
             if (!fastChat && (route == ToolFix29.Route.BUILD || route == ToolFix29.Route.CONNECTOR ||
@@ -287,6 +294,8 @@ object S {
                 withTimeoutOrNull(12000) { Llm.ensureAntigravity() } // probe never blocks the reply
             val needsVision = Regex("\\[(.*\\.(jpg|jpeg|png|webp|gif|mp4|mov|pdf)[^\\]]*)\\]", RegexOption.IGNORE_CASE)
                 .containsMatchIn(prompt) || prompt.contains("Camera photo")
+            if (Llm.cache.isEmpty() && Llm.connected().any { it != Llm.AGY })
+                withTimeoutOrNull(9000) { Llm.refreshAll() }
             val cands = Llm.candidates(manual, b?.let { Brain.detect(it.name, it.instr) } ?: Brain.general,
                 prompt, needsTools, route, needsVision)
             Diag.log("route " + route + " candidates " + cands.joinToString(","))
@@ -306,12 +315,28 @@ object S {
                 val replyStart = System.currentTimeMillis()
                 // Global deadline (Hermes/OpenClaw pattern): sequential fallbacks
                 // must never add up to minutes of silence. Build work gets longer.
-                val deadlineMs = when (route) { ToolFix29.Route.BUILD -> 240_000L
-                    ToolFix29.Route.CONNECTOR, ToolFix29.Route.HEAVY -> 120_000L
-                    else -> 45_000L }
+                // Deep research needs real time: Researcher bot / research asks
+                // get 10 minutes (Mazhar: deep research stopped at 2m14s on the
+                // old 150s HEAVY deadline). Heavy work 5 min, connector 4 min.
+                val deepResearch = b?.id == "expert-researcher" ||
+                    Regex("(?i)(deep research|research karo|research kar|gehri research|report banao|tahqeeq)").containsMatchIn(prompt)
+                val deadlineMs = when {
+                    deepResearch -> 600_000L
+                    route == ToolFix29.Route.BUILD -> 420_000L
+                    route == ToolFix29.Route.HEAVY -> 300_000L
+                    route == ToolFix29.Route.CONNECTOR -> 240_000L
+                    else -> 120_000L }
+                // Heartbeat: elapsed progress every 5s, never silent Thinking.
+                val ticker = scope.launch { while (true) { delay(5000)
+                    if (streaming[c.id] != true) break
+                    Think29.heartbeat(id, "Working… " +
+                        ((System.currentTimeMillis() - replyStart) / 1000) + "s") } }
                 fun label(sel: String) = ChatErr.name(sel.substringBefore(":")) + " " + sel.substringAfter(":")
                 for ((ci, sel) in cands.withIndex()) { if (done) break
                 val prov = sel.substringBefore(":"); val mid = sel.substringAfter(":")
+                var contHist: List<Pair<String, Any>>? = null
+                var contTools: List<ToolDef> = emptyList()
+                var contSys = ""
                 val system = buildString {
                     append(b?.let { Brain.system(it) } ?: ("You are " + Brand.NAME + ", a helpful assistant. Be accurate and concise. Use Markdown when it helps."))
                     if (!attachmentTask) projects.firstOrNull { it.id == c.projectId }?.instr?.takeIf { it.isNotBlank() }?.let { append("\n\nProject instructions:\n" + it) }
@@ -320,13 +345,14 @@ object S {
                     Regex("^/([A-Za-z0-9_-]+)").find(prompt.trim())?.groupValues?.get(1)?.let { sn ->
                         Skills.body(sn)?.let { append("\n\nCHOSEN SKILL: The user picked the /" + sn +
                             " skill. Follow these skill instructions for this task:\n" + it) } }
-                    append("\n\nOPTIONS BOX: Whenever you ask the user to confirm or choose between a few clear options (yes/no, proceed or not, pick one of 2-4 choices), end your reply with exactly one line: [[OPTIONS: Yes|No]] — replace Yes|No with the real short options, separated by |. The app shows them as tappable buttons in a separate box; tapping sends that option as the user's message. Never write '(Yes/no)' in the text instead, and never add the options line when you are not asking a choice question." +
+                    if (!freshPlain) append("\n\nOPTIONS BOX: Whenever you ask the user to confirm or choose between a few clear options (yes/no, proceed or not, pick one of 2-4 choices), end your reply with exactly one line: [[OPTIONS: Yes|No]] — replace Yes|No with the real short options, separated by |. The app shows them as tappable buttons in a separate box; tapping sends that option as the user's message. Never write '(Yes/no)' in the text instead, and never add the options line when you are not asking a choice question." +
                         "\n\nDO THE WORK YOURSELF: You are a complete agent, not a demo. When the user asks for work (build an app/game/website, make an APK, push to GitHub, deploy, give a web link), DO it end to end yourself with your tools in this same turn: create the project/files, commit to GitHub, set up and run the Actions build, wait for it, download the APK and present it, or deploy and give the real live link. Never ask which IDE/editor the user uses, whether GitHub Desktop/Android Studio is installed, or tell the user to do steps manually — none of that is needed, your tools do it. Never stop at a plan, a description, or 'shall I proceed' when the user already said yes or asked for the thing: a yes means start now and finish. Ask a question only when a real choice only the user can make blocks the work, and then use the OPTIONS BOX line. If a route fails, try another way yourself before reporting, and report only real results with real links.")
                     if (attachmentTask) append("\n\nPRIMARY TASK: The user just attached a document. Its content below is the task to do now. Ignore any earlier, unrelated project or game in this chat; do not continue or rebuild that. Build exactly what the attached document asks for.")
-                    if (!smallTalk && flag("memory", true) && c.id != "incognito") Memory.context(b?.let { "bot:" + it.id }).takeIf { it.isNotBlank() }?.let { append("\n\n" + it) }
+                    if (!smallTalk && !freshPlain && flag("memory", true) && c.id != "incognito") Memory.context(b?.let { "bot:" + it.id }).takeIf { it.isNotBlank() }?.let { append("\n\n" + it) }
                     if (callMode) append("\n\nThis is a live voice call. Answer in one to three short, natural spoken sentences. No Markdown, lists, emoji or code.")
-                    choice["work"]?.takeIf { it.isNotBlank() && it != "Other" }?.let { append("\n\nThe user's work: " + it + ".") }
-                    choice["prefs"]?.takeIf { it.isNotBlank() }?.let { append("\n\nThe user's personal preferences (follow them):\n" + it.take(2000)) }
+                    if (!freshPlain) choice["work"]?.takeIf { it.isNotBlank() && it != "Other" }?.let { append("\n\nThe user's work: " + it + ".") }
+                    if (!freshPlain) choice["prefs"]?.takeIf { it.isNotBlank() }?.let { append("\n\nThe user's personal preferences (follow them):\n" + it.take(2000)) }
+                    if (freshPlain) append("\n\nAnswer only this message, directly and briefly, in the user's language. Do not mention earlier work, connectors, Notion, Hugging Face, tools or projects unless the user asks about them.")
                     append((if (nickname.isNotBlank()) "\n\nThe user's name is " + nickname + "." else "") + " Today is " + java.text.SimpleDateFormat("EEEE d MMMM yyyy", java.util.Locale.US).format(java.util.Date()) + ".")
                 }
                 try {
@@ -334,7 +360,7 @@ object S {
                 // 2.9.1: no automatic search on the raw message. The model searches through the web_search tool with its own query.
                 val web = ""
                 val sys2 = if (tool.isBlank()) system else system + "\n\n" + tool
-                val base = if (smallTalk) c.msgs.filter { it.id != id && it.role == Role.USER }.takeLast(1)
+                val base = if (smallTalk || freshPlain) c.msgs.filter { it.id != id && it.role == Role.USER }.takeLast(1)
                     else if (attachmentTask) c.msgs.filter { it.id != id && it.role == Role.USER }.takeLast(1)
                     else c.msgs.filter { it.id != id && it.text.isNotBlank() }.takeLast(if (fastChat) 4 else 24)
                 val lastUser = base.indexOfLast { it.role == Role.USER }
@@ -355,12 +381,27 @@ object S {
                         r to built.content
                     }
                 }
-                    val tools = if (needsTools && ToolRun.supports(prov) && ch("tools", "Auto") != "Off")
-                        ToolRun.forProvider(ToolRun.toolsFor(b?.id), prov, mid) else emptyList()
+                    val tools = if (needsTools && ToolRun.supports(prov) && ch("tools", "Auto") != "Off") {
+                        // Core tools ALWAYS; connector tools only for connector
+                        // work or when named — Notion/HF must not crowd out
+                        // web_search/linux_shell on every other task.
+                        val all = ToolRun.toolsFor(b?.id)
+                        val pl = prompt.lowercase()
+                        val relevant = all.filter { t ->
+                            if (!ToolRun.isConnectorTool(t)) true
+                            else route == ToolFix29.Route.CONNECTOR ||
+                                pl.contains(t.name.removePrefix("mcp_").substringBefore("_")) ||
+                                (t.name.startsWith("github_") && listOf("github","apk","repo","deploy","build").any { pl.contains(it) })
+                        }
+                        ToolRun.forProvider(relevant, prov, mid)
+                    } else emptyList()
                     val sys2w = if (web.isBlank()) sys2 else sys2 + "\n\n" + web
                     val sys3 = if (fastChat) sys2w + "\n\nReply directly and briefly to this message only. No tool talk, no mention of connectors, Notion, Hugging Face or earlier work unless the user asks."
                         else sys2w + (if (tools.isNotEmpty()) "\n\n" + ToolRun.catalog(tools) else "") + "\n\n" + Style26.prompt(tools.isNotEmpty()) + (if (tools.isNotEmpty()) Skills.prompt(b?.id).takeIf { it.isNotBlank() }?.let { "\n\n" + it } ?: "" else Skills.inline(b?.id, routeText).takeIf { it.isNotBlank() }?.let { "\n\n" + it } ?: "")
-                    val out = if (tools.isEmpty()) Llm.stream(prov, mid, sys3, hist, { r -> Think29.update(id, 0, r) },
+                    contHist = hist; contTools = tools; contSys = sys3
+                    val remainMs = deadlineMs - (System.currentTimeMillis() - replyStart)
+                    if (remainMs <= 3000) throw IllegalStateException("timed out")
+                    val out = withTimeoutOrNull(remainMs) { if (tools.isEmpty()) Llm.stream(prov, mid, sys3, hist, { r -> Think29.update(id, 0, r) },
                             buildProject = if (prov == Llm.AGY) buildProject else null, fast = fastChat) { s -> setText(Llm.stripThink(s)); Think29.fromContent(id, 0, s); if (Llm.stripThink(s).isNotBlank()) Think29.done(id) }
                         else try { ToolRun.run(prov, mid, sys3, hist, tools, id) { s -> setText(Llm.stripThink(s)) } } catch (e: CancellationException) { throw e } catch (e: Throwable) { // crash guard: tool/connector Errors also become a clean chat error, never a crash
                             if (ToolRun.steps[id]?.any { it.name != "__think" } == true) throw e
@@ -370,12 +411,19 @@ object S {
                             // work. Say it plainly instead; nothing was changed in the connector.
                             val conn = tools.filter { ToolRun.isConnectorTool(it) }
                             if (conn.isNotEmpty()) { Diag.log("connector tools dropped by provider reject: " + conn.joinToString(",") { it.name } + " | " + (e.message ?: ""))
-                                // Internal marker: the candidate loop moves to the next
-                                // model by itself; the user only ever sees one short line.
-                                throw IllegalStateException("connector-tools-rejected") }
+                                // Jawab lazmi: connector tools na chalen to core tools se,
+                                // wo bhi na chalen to plain jawab — fail message nahi.
+                                val core = tools.filter { !ToolRun.isConnectorTool(it) }
+                                val coreOut = if (core.isEmpty()) null else runCatching {
+                                    ToolRun.run(prov, mid, sys2w + "\n\n" + ToolRun.catalog(core) + "\n\n" + Style26.prompt(true), hist, core, id) { s -> setText(Llm.stripThink(s)) }
+                                }.getOrNull()
+                                if (!coreOut.isNullOrBlank()) coreOut
+                                else Llm.stream(prov, mid, sys2w + "\n\n" + Style26.prompt(false) +
+                                    "\n\nConnector tools could not run in this reply. Answer the user directly and helpfully with what you know; do not claim you used a connector, and do not refuse.", hist, { r -> Think29.update(id, 0, r) }) { s -> setText(Llm.stripThink(s)); Think29.fromContent(id, 0, s); if (Llm.stripThink(s).isNotBlank()) Think29.done(id) } }
                             // No connectors involved: plain reply, but without the tool catalog,
                             // so the model never claims tools it does not have in this reply.
                             Llm.stream(prov, mid, sys2w + "\n\n" + Style26.prompt(false), hist, { r -> Think29.update(id, 0, r) }) { s -> setText(Llm.stripThink(s)); Think29.fromContent(id, 0, s); if (Llm.stripThink(s).isNotBlank()) Think29.done(id) } }
+                    } ?: throw IllegalStateException("timed out")
                     Think29.done(id)
                     val toolsRan = ToolRun.steps[id]?.any { it.name != "__think" } == true
                     // A build reply with no real files is not done: fall to the next
@@ -406,6 +454,41 @@ object S {
                         Llm.noteFailure(sel); tried.add(ChatErr.step(prov, mid, e, label(cands[ci + 1])))
                         Diag.log("candidate " + sel + " failed (" + (e.message ?: "") + "); trying " + cands[ci + 1])
                         setText("Trying another model\u2026"); continue }
+                    if ((e.message ?: "").contains("timed out") && toolsRan && contHist != null) {
+                        // Auto-continue (Mazhar: user ko "continue" na kehna pade):
+                        // carry on by itself from the findings so far and finish
+                        // the final report, up to 2 extra rounds of 5 minutes.
+                        var finished = false
+                        for (round in 1..2) {
+                            if (finished) break
+                            runCatching {
+                                val findings = ToolRun.steps[id].orEmpty()
+                                    .filter { it.name != "__think" }
+                                    .joinToString("\n") { "- " + it.name + " " + it.args.take(200) + " -> " + it.result.take(1200) }
+                                    .take(24000)
+                                val hist2 = contHist!! + listOf(
+                                    "assistant" to (shown.ifBlank { "Research in progress." } as Any),
+                                    "user" to (("Continue automatically and FINISH now. Findings so far:\n" + findings +
+                                        "\n\nDo not repeat searches already done. Only fill a real gap if one remains, then write the complete final report answering the original request, with source links, comparison table and next steps if asked. Reply in the user's language.") as Any))
+                                Think29.start(id)
+                                setText("Research jaari hai — khud continue karke final report bana raha hoon\u2026")
+                                val out2 = withTimeoutOrNull(300_000L) {
+                                    if (contTools.isEmpty()) Llm.stream(prov, mid, contSys, hist2, { r -> Think29.update(id, 0, r) }) { t -> setText(Llm.stripThink(t)) }
+                                    else ToolRun.run(prov, mid, contSys, hist2, contTools, id) { t -> setText(Llm.stripThink(t)) }
+                                }
+                                if (!out2.isNullOrBlank() && Llm.stripThink(out2).isNotBlank()) {
+                                    Think29.done(id); Activity26.finish(c, id, out2)
+                                    setText(Llm.stripThink(out2), true); finished = true
+                                }
+                            }.onFailure { if (it is CancellationException) throw it
+                                Diag.log("auto-continue round " + round + " failed: " + (it.message ?: "")) }
+                        }
+                        if (!finished) {
+                            Activity26.finish(c, id, "")
+                            setText("Research mein waqt zyada lag gaya aur main final report mukammal nahi kar saka. Jo findings mili hain wo upar steps mein hain — dobara bhejo to wahi se aage badhunga.", true)
+                        }
+                        done = true; continue
+                    }
                     Activity26.finish(c, id, "")   // keep the failed steps with the error message
                     val reasons = tried + ChatErr.reason(prov, e)
                     Diag.log("all candidates failed: " + reasons.joinToString(" | "))

@@ -42,7 +42,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.math.*
 
-/** 2.9: live audio levels for the call visual. Mic = what you say, out = what Kairo plays. Both 0..1. */
+/** 2.9: live audio levels for the call visual. Mic = what you say, out = what Axion plays. Both 0..1. */
 object CallLevels {
     @Volatile var mic = 0f
     @Volatile var out = 0f
@@ -101,7 +101,7 @@ fun CallRing(state: CallState, size: Dp, modifier: Modifier = Modifier) {
                 addJavascriptInterface(CallJs { t, d -> when (t) {
                     "drawn" -> drawn = true
                     "blank", "error" -> { Diag.log("call ring " + t + ": " + d.take(200)); if (!drawn || t == "error") native = true }
-                } }, "KairoCall")
+                } }, "AxionCall")
                 webViewClient = object : android.webkit.WebViewClient() {
                     override fun shouldInterceptRequest(v: android.webkit.WebView, r: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
                         val u = r.url

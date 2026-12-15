@@ -50,7 +50,7 @@ object ToolRun {
                 else -> JSONObject().put("type", "string") }.put("description", ds)) }
         return JSONObject().put("type", "object").put("properties", p).put("required", JSONArray(required))
     }
-    /** Antigravity (agy -p) is a plain chat route: Kairo's tool/agent loop cannot run through it,
+    /** Antigravity (agy -p) is a plain chat route: Axion's tool/agent loop cannot run through it,
      *  so it is excluded here and Data.respond falls back to a direct Llm.stream reply. */
     fun supports(p: String) = p != "perplexity" && p != "cohere" && p != Llm.AGY
 
@@ -59,7 +59,12 @@ object ToolRun {
     @Volatile var lastMcpRefresh = 0L
     /** Streams a line of tool output into the running step (the timeline shows it live). */
     fun live(line: String) { liveStep?.let { it.result = (it.result + line + "\n").takeLast(6000) } }
+    private var toolsCache: Pair<Long, List<ToolDef>>? = null
+    private var toolsCacheBot: String? = null
     fun toolsFor(botId: String?): List<ToolDef> {
+        // Building the full catalog every message made replies stick; 30s cache.
+        toolsCache?.let { (at, list) ->
+            if (toolsCacheBot == botId && System.currentTimeMillis() - at < 30_000) return list }
         // Crash guard: one broken source (malformed stored MCP tool, connector catalog, ...) must
         // not kill the whole chat; it is dropped and the rest still work.
         fun safe(src: String, f: () -> List<ToolDef>): List<ToolDef> = runCatching { f() }
@@ -79,7 +84,9 @@ object ToolRun {
         val seen = HashSet<String>(); val keep = HashSet<Int>()
         renamed.withIndex().sortedBy { if (ToolFix29.isConnectorTool(it.value)) 0 else 1 }
             .forEach { if (seen.add(it.value.name)) keep.add(it.index) }
-        return renamed.filterIndexed { i, _ -> i in keep }
+        val out = renamed.filterIndexed { i, _ -> i in keep }
+        toolsCache = System.currentTimeMillis() to out; toolsCacheBot = botId
+        return out
     }
 
     /** Provider-safe JSON schema (see ToolFix29.cleanSchema: $ref/allOf resolved,
@@ -218,14 +225,10 @@ object ToolRun {
             lastMcpRefresh = System.currentTimeMillis()
             runCatching { Mcp.refreshConnected() }
         }
-        val merged = LinkedHashMap<String, ToolDef>()
-        tools.forEach { merged[it.name] = it }
-        runCatching { Mcp.tools(null) }.getOrDefault(emptyList()).forEach { t ->
-            if (t.name !in merged) merged[ToolFix29.safeName(t.name)] = ToolDef(ToolFix29.safeName(t.name), t.desc.take(900), cleanSchema(t.schema), t.group, t.approval, t.keyBack, t.run) }
-        runCatching { GitAgent.tools() }.getOrDefault(emptyList()).forEach { t ->
-            if (t.name !in merged) merged[ToolFix29.safeName(t.name)] = ToolDef(ToolFix29.safeName(t.name), t.desc.take(900), cleanSchema(t.schema), t.group, t.approval, t.keyBack, t.run) }
-        val allTools = merged.values.toList()
-        if (allTools.size != tools.size) Diag.log("tools merged at run start: " + tools.size + " -> " + allTools.size)
+        // NO re-merge here (audit P0): Data already filtered connector tools by
+        // relevance and budgeted them; merging ALL MCP/GitHub tools back in
+        // crowded out core tools and broke the catalog/function-list agreement.
+        val allTools = tools
         // Rejection ladder (round 0 only): full list -> slim schemas/descriptions ->
         // core + ALL connected-connector tools. A provider that chokes on size or one schema
         // must never silently cost the user their Notion/GitHub tools.
@@ -339,7 +342,7 @@ object ToolRun {
                 // becomes a clean tool error the model can report in chat — never an app crash,
                 // and the step never stays stuck on "approve"/"running".
                 val out = try {
-                    if (t == null) { st.status = "error"; "Unknown tool $name. Available connector tools: " +
+                    if (t == null) { st.status = "error"; "Unknown tool $name. Use exact names only. Web/research tools: web_search, web_fetch, browser_scrape. Available connector tools: " +
                         allTools.filter { isConnectorTool(it) }.joinToString(", ") { it.name }.ifBlank { "none" } +
                         ". Call one of these exact names instead; do not tell the user the connector is unavailable." }
                     else if (!withContext(Dispatchers.Main) { gate(msgId, t, args, st) }) { st.status = "denied"; "The user declined this action." }

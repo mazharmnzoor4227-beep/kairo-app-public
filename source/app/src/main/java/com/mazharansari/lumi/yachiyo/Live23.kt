@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.sqrt
 
 /** Shared audio settings for live speech. In a call, playback uses the voice-communication path so the
- *  platform echo canceller has a reference signal and the barge-in detector does not hear Kairo itself. */
+ *  platform echo canceller has a reference signal and the barge-in detector does not hear Axion itself. */
 object Audio23 {
     @Volatile var callMode = false
     val http: OkHttpClient by lazy { OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).pingInterval(20, TimeUnit.SECONDS).build() }
@@ -294,7 +294,7 @@ object StreamTts {
 }
 
 /**
- * Barge-in: while Kairo speaks in a call, a voice-communication mic (with the platform echo canceller and noise
+ * Barge-in: while Axion speaks in a call, a voice-communication mic (with the platform echo canceller and noise
  * suppressor) runs a simple energy VAD. About a quarter second of speech above the adaptive floor calls [onSpeech].
  */
 class BargeIn(private val onSpeech: () -> Unit) {

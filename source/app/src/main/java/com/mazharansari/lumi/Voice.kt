@@ -165,7 +165,7 @@ fun VoiceCall(persona: String, onClose: () -> Unit) {
             IconBtn(Ic.MoreVert, "Call options", tint = Color.White, bg = Color.White.copy(alpha = 0.10f)) { menu = true }
             androidx.compose.material3.DropdownMenu(menu, { menu = false }, containerColor = glassMenuColor(pal.card)) {
                 androidx.compose.material3.DropdownMenuItem(text = { Text("Share call log") }, onClick = { menu = false
-                    val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_SUBJECT, "Kairo call log").putExtra(android.content.Intent.EXTRA_TEXT, CallLog.read().takeLast(60000))
+                    val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_SUBJECT, "Axion call log").putExtra(android.content.Intent.EXTRA_TEXT, CallLog.read().takeLast(60000))
                     ctx.startActivity(android.content.Intent.createChooser(i, "Share call log").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) })
                 val nat = S.ch("callVisual", "Auto") == "Native"
                 androidx.compose.material3.DropdownMenuItem(text = { Text(if (nat) "Visual: use the voice ring (WebView)" else "Visual: use the simple native ring") }, onClick = { menu = false; S.choice["callVisual"] = if (nat) "Auto" else "Native"; S.save(); Toasts.show("Applies to the next call") })

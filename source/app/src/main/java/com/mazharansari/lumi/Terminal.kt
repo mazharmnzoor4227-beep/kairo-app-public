@@ -43,7 +43,7 @@ import kotlinx.coroutines.launch
 
 data class TermScheme(val name: String, val bg: Long, val fg: Long, val dim: Long, val user: Long, val path: Long, val accent: Long, val err: Long)
 val termSchemes = listOf(
-    TermScheme("Kairo", 0xFF141413, 0xFFE8E6E3, 0xFF8C8A84, 0xFF8B8DF8, 0xFF7DD3FC, 0xFF6366F1, 0xFFFF8E8E),
+    TermScheme("Axion", 0xFF141413, 0xFFE8E6E3, 0xFF8C8A84, 0xFF8B8DF8, 0xFF7DD3FC, 0xFF6366F1, 0xFFFF8E8E),
     TermScheme("Ubuntu", 0xFF300A24, 0xFFFFFFFF, 0xFFB9A7B4, 0xFF8AE234, 0xFF729FCF, 0xFFE95420, 0xFFEF2929),
     TermScheme("Dracula", 0xFF282A36, 0xFFF8F8F2, 0xFF6272A4, 0xFF50FA7B, 0xFFBD93F9, 0xFFFF79C6, 0xFFFF5555),
     TermScheme("Solarized", 0xFF002B36, 0xFF93A1A1, 0xFF586E75, 0xFF859900, 0xFF268BD2, 0xFFB58900, 0xFFDC322F),
@@ -51,7 +51,7 @@ val termSchemes = listOf(
 
 class Line(val text: String, val kind: Int = 0) // 0 out, 1 prompt echo, 2 error, 3 dim, 4 accent
 class TermTab(val id: Int) {
-    val lines = mutableStateListOf(Line("Kairo Terminal: a real Android shell as the app user (no root). Type 'help'.", 3))
+    val lines = mutableStateListOf(Line("Axion Terminal: a real Android shell as the app user (no root). Type 'help'.", 3))
     var cwd by mutableStateOf("~"); val history = mutableListOf<String>(); var hIdx = 0
 }
 
@@ -80,7 +80,7 @@ class RealShell(val t: TermTab) {
     fun pretty(p: String) = if (p.startsWith(home.absolutePath)) "~" + p.removePrefix(home.absolutePath) else p
     private fun ensure() {
         if (proc?.isAlive == true) return
-        // 2.4: Kairo's own Linux (Alpine in PRoot) by default; the Android shell when Linux isn't set up or was chosen.
+        // 2.4: Axion's own Linux (Alpine in PRoot) by default; the Android shell when Linux isn't set up or was chosen.
         linux = Linux.installed && Term.pref("env", "linux") == "linux" && Linux.prootOk()
         val pb = if (linux) ProcessBuilder(Linux.shellArgs(null)).redirectErrorStream(true) else ProcessBuilder("/system/bin/sh").directory(home).redirectErrorStream(true)
         if (linux) Linux.env(pb)
@@ -90,7 +90,13 @@ class RealShell(val t: TermTab) {
         else { pb.environment()["HOME"] = home.absolutePath; pb.environment()["TERM"] = "dumb"; pb.environment()["TMPDIR"] = S.app.cacheDir.absolutePath }
         val p = pb.start(); proc = p; writer = p.outputStream.bufferedWriter()
         Thread {
-            runCatching { p.inputStream.bufferedReader().forEachLine { l ->
+            runCatching { p.inputStream.bufferedReader().forEachLine { raw ->
+                // Interactive TUIs (opencode auth search etc.) paint with ANSI
+                // + carriage returns; this line terminal shows the final text
+                // of each line, escape codes stripped, never raw garble.
+                val l = raw.substringAfterLast('\r')
+                    .replace(Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]"), "")
+                    .replace(Regex("\u001B\\][^\u0007]*\u0007"), "")
                 if (l.startsWith(MARK)) { val parts = l.removePrefix(MARK).trim().split(" ", limit = 2)
                     val code = parts.getOrNull(0)?.toIntOrNull() ?: 0; parts.getOrNull(1)?.let { t.cwd = pretty(it) }
                     if (code != 0) t.lines.add(Line("exit " + code, 3)); busy = false }
@@ -102,7 +108,7 @@ class RealShell(val t: TermTab) {
     }
     fun run(cmd: String) {
         ensure(); busy = true
-        runCatching { writer!!.write(cmd + "\necho \"" + MARK + " " + "$" + "? " + "$" + "(pwd)\"\n"); writer!!.flush() }
+        runCatching { writer!!.write(cmd + "; echo \"" + MARK + " " + "$" + "? " + "$" + "(pwd)\"\n"); writer!!.flush() }
             .onFailure { t.lines.add(Line("shell: " + it.message, 2)); busy = false; proc = null }
     }
     /** Interactive command that reads the next typed line itself (agy login asks for a pasted code).
@@ -129,7 +135,7 @@ fun shellFor(t: TermTab) = shells.getOrPut(t.id) { RealShell(t) }
 fun termuxCapture(t: TermTab, cmd: String) {
     val ctx = S.app
     if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, "com.termux.permission.RUN_COMMAND") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-        t.lines.add(Line("termux: Kairo needs the Termux RUN_COMMAND permission (App info, Permissions, Additional) and allow-external-apps=true in ~/.termux/termux.properties.", 2)); return }
+        t.lines.add(Line("termux: Axion needs the Termux RUN_COMMAND permission (App info, Permissions, Additional) and allow-external-apps=true in ~/.termux/termux.properties.", 2)); return }
     val action = "com.mazharansari.lumi.TERMUX_RESULT_" + System.nanoTime()
     val rx = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: android.content.Context, i: android.content.Intent) {
@@ -157,10 +163,14 @@ suspend fun runCmd(t: TermTab, raw: String) {
     val cmd = raw.trim(); val c = cmd.substringBefore(' ')
     fun out(s: String, k: Int = 0) { t.lines.add(Line(s, k)) }
     when {
+        // A program is running and reading stdin (TUI search, login code):
+        // the typed line goes to it raw — never wrapped, never a marker.
+        shellFor(t).busy && cmd.isNotEmpty() && c != "exit" ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { shellFor(t).runInteractive(raw) }
         cmd.isEmpty() -> {}
-        c == "help" -> { out(if (Linux.installed) "Kairo Terminal: Kairo Linux (Alpine in PRoot) by default, the Android shell as fallback. No root, no Termux needed." else "Kairo Terminal: the Android shell (/system/bin/sh). Set up Kairo Linux in Settings, Developer tools for apk, git, node, python.", 4)
+        c == "help" -> { out(if (Linux.installed) "Axion Terminal: Axion Linux (Alpine in PRoot) by default, the Android shell as fallback. No root, no Termux needed." else "Axion Terminal: the Android shell (/system/bin/sh). Set up Axion Linux in Settings, Developer tools for apk, git, node, python.", 4)
             out("  Home is the app's private folder. Standard tools: ls cd cat cp mv rm mkdir grep ps ping (where allowed) …")
-            out("  linux / android   switch this terminal between Kairo Linux (Alpine, default when set up) and the Android shell")
+            out("  linux / android   switch this terminal between Axion Linux (Alpine, default when set up) and the Android shell")
             out("  termux <cmd>   run in Termux if you have it (optional fallback)")
             out("  agy login --no-browser   sign in to Antigravity: tap the printed Google link, sign in, paste the code here")
             out("  agy models   ·   agy -p \"your task\"   use Antigravity (install it in Settings, Developer tools)")
@@ -170,9 +180,16 @@ suspend fun runCmd(t: TermTab, raw: String) {
         c == "history" -> t.history.forEachIndexed { i, h -> out((i + 1).toString().padStart(4) + "  " + h) }
         c == "exit" -> { val i = Term.tabs.indexOf(t); shells.remove(t.id)?.interrupt(); if (Term.tabs.size > 1) { Term.tabs.removeAt(i); Term.cur = Term.cur.coerceIn(0, Term.tabs.lastIndex) } else t.lines.clear() }
         c == "linux" || c == "android" -> { Term.set("env", c); shells.values.forEach { it.restart() }; shells.clear()
-            if (c == "linux" && !Linux.installed) out("Linux is not set up yet. Open Settings, Developer tools, Set up Linux.", 2) else out("Switched to " + (if (c == "linux") "Kairo Linux (Alpine)" else "the Android shell") + ".", 4) }
+            if (c == "linux" && !Linux.installed) out("Linux is not set up yet. Open Settings, Developer tools, Set up Linux.", 2) else out("Switched to " + (if (c == "linux") "Axion Linux (Alpine)" else "the Android shell") + ".", 4) }
         c == "termux" -> { val rest = cmd.removePrefix("termux").trim(); if (rest.isEmpty()) out("usage: termux <command>", 2) else termuxCapture(t, rest) }
         // agy sign-in reads the pasted code from stdin, so it must not have the end-marker queued behind it.
+        // Interactive login/TUI programs read stdin themselves: never queue
+        // anything behind them. OpenCode setup lives in the app card
+        // (Providers > Agents > OpenCode > Set up), no terminal needed.
+        cmd.contains("auth login") || c in listOf("opencode","claude","codex","gemini","qwen","pi","vim","vi","nano","top","htop","less") -> {
+            if (cmd.startsWith("opencode")) out("Tip: OpenCode setup is one tap in Providers, Agents, OpenCode, Set up — no terminal login needed.", 3)
+            out("Interactive program: type your answer/search and press Enter. Ctrl-C stops it.", 3)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { shellFor(t).runInteractive(cmd + "; echo \"" + RealShell.MARK + " " + "$" + "? " + "$" + "(pwd)\"") } }
         cmd.startsWith("agy login") -> { out("Tap the Google link agy prints, sign in with an eligible Google account, then paste the code here and press Enter.", 3)
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { shellFor(t).runInteractive(cmd) } }
         cmd == "agy" -> { out("The full agy screen needs a real terminal (TTY), which this line terminal is not. Use: agy login --no-browser, agy models, or agy -p \"your task\".", 3)
@@ -183,7 +200,7 @@ suspend fun runCmd(t: TermTab, raw: String) {
 
 @Composable
 fun TerminalPage() {
-    val sch = termSchemes.firstOrNull { it.name == Term.pref("scheme", "Kairo") } ?: termSchemes[0]
+    val sch = termSchemes.firstOrNull { it.name == Term.pref("scheme", "Axion") } ?: termSchemes[0]
     val bgA = Term.pref("opacity", "1").toFloatOrNull() ?: 1f
     val fsz = Term.pref("size", "13").toFloatOrNull() ?: 13f
     val font = Term.pref("font", "Mono"); val cursor = Term.pref("cursor", "Block")
@@ -219,17 +236,17 @@ fun TerminalPage() {
     Column(Modifier.fillMaxSize().background(pal.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(Ic.ArrowBack, "Back") { S.pop() }
-            Column(Modifier.weight(1f)) { Text("Terminal", color = pal.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold); Text(if (Linux.installed && Term.pref("env", "linux") == "linux") "Kairo Linux (Alpine) · type help" else "Android shell · set up Linux in Developer tools", color = pal.muted, fontSize = 12.sp) }
+            Column(Modifier.weight(1f)) { Text("Terminal", color = pal.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold); Text(if (Linux.installed && Term.pref("env", "linux") == "linux") "Axion Linux (Alpine) · type help" else "Android shell · set up Linux in Developer tools", color = pal.muted, fontSize = 12.sp) }
             IconBtn(Ic.Add, "New tab") { Term.newTab() }
             IconBtn(Ic.Tune, "Terminal settings") { settings = true }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Term.tabs.forEachIndexed { i, tt -> val on = i == Term.cur
-                Row(Modifier.clip(RoundedCornerShape(10.dp)).background(if (on) pal.card else pal.card2.copy(alpha = 0.5f)).border(0.5.dp, if (on) pal.line else Color.Transparent, RoundedCornerShape(10.dp)).clickable { Term.cur = i }.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.clip(RoundedCornerShape(6.dp)).background(if (on) pal.card else pal.card2.copy(alpha = 0.5f)).border(0.5.dp, if (on) pal.line else Color.Transparent, RoundedCornerShape(10.dp)).clickable { Term.cur = i }.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("bash " + (i + 1), color = if (on) pal.text else pal.muted, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
                     if (Term.tabs.size > 1) Icon(IcR.X, "Close", tint = pal.muted, modifier = Modifier.padding(start = 6.dp).size(18.dp).clickable { Term.tabs.removeAt(i); Term.cur = Term.cur.coerceIn(0, Term.tabs.lastIndex) }) else Spacer(Modifier.width(8.dp)) } }
         }
-        Box(Modifier.weight(1f).fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(14.dp)).background(bg.copy(alpha = bgA)).clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { runCatching { fr.requestFocus() } }.padding(12.dp)) {
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).clip(RoundedCornerShape(6.dp)).background(bg.copy(alpha = bgA)).clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { runCatching { fr.requestFocus() } }.padding(12.dp)) {
             LazyColumn(Modifier.fillMaxSize(), list) {
                 itemsIndexed(tab.lines) { _, l ->
                     if (l.kind == 1) { val i = l.text.indexOf('$')
@@ -259,7 +276,7 @@ fun TerminalPage() {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("Esc", "Tab", "Ctrl", "|", "/", "-", "~", "Left", "Up", "Down", "Right").forEach { k ->
                 val label = when (k) { "Left" -> "←"; "Right" -> "→"; "Up" -> "↑"; "Down" -> "↓"; else -> k }
-                Box(Modifier.clip(RoundedCornerShape(10.dp)).background(if (k == "Ctrl" && ctrl) Coral else pal.card).border(0.5.dp, pal.line, RoundedCornerShape(10.dp)).press { key(k) }.padding(horizontal = 14.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.clip(RoundedCornerShape(6.dp)).background(if (k == "Ctrl" && ctrl) Coral else pal.card).border(0.5.dp, pal.line, RoundedCornerShape(10.dp)).press { key(k) }.padding(horizontal = 14.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
                     Text(label, color = if (k == "Ctrl" && ctrl) Color.White else pal.text, fontSize = 14.sp, fontFamily = FontFamily.Monospace) } }
         }
     }

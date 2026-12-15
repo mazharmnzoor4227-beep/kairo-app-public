@@ -56,9 +56,9 @@ fun WorkflowPage() {
 
         SectionLabel("Agents (Providers section)")
         FlowNode("antigravity", "Antigravity",
-            "Google sign-in once, then the agy CLI builds inside Kairo Linux. No API key needed.")
+            "Google sign-in once, then the agy CLI builds inside Axion Linux. No API key needed.")
         FlowNode("opencode", "OpenCode · Claude · Codex · Gemini CLI",
-            "Coding agents install inside Kairo Linux and sign in with their own account or your provider keys. Pick one with Use for builds in Providers, Agents.")
+            "Coding agents install inside Axion Linux and sign in with their own account or your provider keys. Pick one with Use for builds in Providers, Agents.")
         FlowNode("kairo", "DSH (built-in)",
             Brand.NAME + "'s own agent brain with all tools, connectors and skills, using your provider keys.", last = true)
 

@@ -56,7 +56,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun Refreshable(content: @Composable () -> Unit) {
     var r by remember { mutableStateOf(false) }; val sc = rememberCoroutineScope()
-    PullToRefreshBox(r, { r = true; sc.launch { delay(700); r = false } }, Modifier.fillMaxSize()) { content() }
+    PullToRefreshBox(r, { r = true; sc.launch { S.save(); r = false } }, Modifier.fillMaxSize()) { content() }
 }
 
 @Composable
@@ -83,17 +83,17 @@ fun SearchField(v: String, ph: String, autofocus: Boolean = false, onChange: (St
 @Composable
 fun SearchScreen() {
     var q by remember { mutableStateOf("") }; val p = pal; var loading by remember { mutableStateOf(false) }
-    LaunchedEffect(q) { if (q.isNotBlank()) { loading = true; kotlinx.coroutines.delay(280); loading = false } }
+    // No fake skeleton: results are local and instant.
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.statusBarsPadding().padding(start = 8.dp, end = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(Ic.ArrowBack, "Back") { S.pop() }
             Box(Modifier.weight(1f)) { SearchField(q, "Search chats", autofocus = true) { q = it } }
         }
         val chatVer = S.chats.size * 1000003L + S.chats.sumOf { it.msgs.size } + (S.chats.maxOfOrNull { it.updated } ?: 0L)
-        val res = remember(q, chatVer) { S.mainChats.filter { q.isBlank() || it.title.contains(q, true) || it.msgs.any { m -> m.text.contains(q, true) } } }
+        val res = remember(q, chatVer) { S.allHistory.filter { q.isBlank() || it.title.contains(q, true) || it.msgs.any { m -> m.text.contains(q, true) } } }
         LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(vertical = 12.dp)) {
             if (loading) item { Skeleton(4, Modifier.padding(24.dp)) } else itemsIndexed(res, key = { _, c -> c.id }, contentType = { _, _ -> "chat" }) { i, c ->
-                Row(Modifier.stagger(i).fillMaxWidth().clickable { S.incognito = false; S.currentChat = c.id; S.tab = 0; S.home() }.padding(horizontal = 24.dp, vertical = 14.dp),
+                Row(Modifier.stagger(i).fillMaxWidth().clickable { c.unread = false; val bot = S.bot(c.botId); if (bot != null) S.push(Screen.BotChat(bot.id, c.id)) else if (c.projectId != null) S.push(Screen.ChatView(c.id)) else { S.incognito = false; S.currentChat = c.id; S.tab = 0; S.home() } }.padding(horizontal = 24.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Icon(Ic.Schedule, null, tint = p.muted, modifier = Modifier.size(18.dp))
                     Text(c.title, color = p.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 14.dp))
@@ -281,7 +281,7 @@ fun BotsTab(state: LazyListState, navPad: Dp) {
                             DropdownMenu(menuFor == b, { menuFor = null }, shape = RoundedCornerShape(18.dp), containerColor = glassMenuColor(p.card), offset = androidx.compose.ui.unit.DpOffset(80.dp, 0.dp)) {
                                 DropdownMenuItem({ Text("Edit") }, { menuFor = null; S.push(Screen.BotEdit(b.id)) }, leadingIcon = { Icon(Ic.Edit, null) })
                                 DropdownMenuItem({ Text(if (b.pinned) "Unpin" else "Pin") }, { menuFor = null; b.pinned = !b.pinned; S.save() }, leadingIcon = { Icon(Ic.PushPin, null) })
-                                DropdownMenuItem({ Text("Delete", color = p.danger) }, { menuFor = null; del = b }, leadingIcon = { Icon(Ic.DeleteOutline, null, tint = p.danger) })
+                                if (!b.id.startsWith("expert-")) DropdownMenuItem({ Text("Delete", color = p.danger) }, { menuFor = null; del = b }, leadingIcon = { Icon(Ic.DeleteOutline, null, tint = p.danger) })
                             }
                         }
                     }
@@ -400,7 +400,7 @@ fun BotChatScreen(id: String, chatId: String = "") {
             Text(b.instr, color = p.muted, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center) } },
         header = {
             Row(Modifier.fillMaxWidth().background(p.bg).statusBarsPadding().padding(start = 8.dp, end = 8.dp, top = 6.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconBtn(Ic.ArrowBack, "Back") { S.pop() }
+                IconBtn(Ic.ArrowBack, "Back") { S.tab = 2; S.pop() }
                 BotAvatar(b.avatar, 36.dp, if (S.streaming[c.id] == true) BotState.WORKING else BotState.DEFAULT)
                 Text(b.name, Modifier.weight(1f).padding(start = 10.dp), fontSize = 17.sp, fontWeight = FontWeight.Medium, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 IconBtn(Ic.Add, "New Session") { val ns = S.newBotSession(b); S.pop(); S.push(Screen.BotChat(b.id, ns.id)) }

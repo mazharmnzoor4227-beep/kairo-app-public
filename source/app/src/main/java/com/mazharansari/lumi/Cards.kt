@@ -132,7 +132,7 @@ fun highlight(code: String): AnnotatedString = buildAnnotatedString {
 @Composable fun VideoCard() {
     Column(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(pal.chip).border(0.8.dp, pal.composerLine, RoundedCornerShape(20.dp)).padding(16.dp)) {
         Text("No video file yet", color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        Text("Ask Kairo to make a motion graphic video. The rendered MP4 will appear here with Play, Share and Save.", color = pal.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+        Text("Ask Axion to make a motion graphic video. The rendered MP4 will appear here with Play, Share and Save.", color = pal.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
     }
 }
 
