@@ -1,11 +1,11 @@
-name: Build Kairo APK
+name: Build Axion APK
 on:
   workflow_dispatch:
     inputs:
       tag:
         description: "Build tag"
         required: false
-        default: "v2.9.21"
+        default: "v2.9.56"
   push:
     branches: [main]
     paths:
@@ -25,16 +25,23 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
-      - name: Build release APK
+      - name: Build Axion APK
         run: bash build.sh
-      - name: Verify signing cert
+      - name: Verify APK & signing cert
         run: |
-          APK=$(find source/app/build/outputs/apk/release -name '*.apk' | head -1)
+          APK=$(find source/app/build/outputs/apk/release -name '*.apk' 2>/dev/null | head -1 || true)
+          if [ -z "$APK" ]; then
+            APK=$(find source/app/build/outputs/apk/debug -name '*.apk' 2>/dev/null | head -1 || true)
+          fi
+          if [ -z "$APK" ]; then
+            echo "ERROR: No APK produced!"
+            exit 1
+          fi
           echo "APK=$APK"
           ls -lh "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK" | grep -i "SHA-256" || true
-          cp "$APK" Kairo-2.9.21-test.apk
+          cp "$APK" Axion-2.9.56.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Kairo-2.9.21-test-apk
-          path: Kairo-2.9.21-test.apk
+          name: Axion-2.9.56-apk
+          path: Axion-2.9.56.apk

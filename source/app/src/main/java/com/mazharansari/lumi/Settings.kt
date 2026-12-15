@@ -80,32 +80,30 @@ fun SettingsScreen() {
                     Text(if (S.providerKeys.isEmpty()) "Connect" else "Manage", color = p.onText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 }
             }
-            SectionLabel("AI and connections")
+            SectionLabel("AI & Connections")
             Group {
-                SRow("Providers", Ic.Key, sub = "Gemini, OpenRouter, Grok keys — add several, auto-switch on limits",
-                    value = if (S.providerKeys.isEmpty()) null else "${S.providerKeys.size} connected") { go("providers") }; Hair()
-                SRow("Antigravity", Ic.AutoAwesome, sub = "Google accounts, auto-switch on limits") { go("antigravity") }; Hair()
-                SRow("Connectors", Ic.Hub) { go("connectors") }; Hair()
-                SRow("Skills", Ic.AutoAwesome, value = Skills.list.size.takeIf { it > 0 }?.toString()) { go("skills") }; Hair()
+                SRow("Antigravity", Ic.AutoAwesome, sub = "Google sign-in for coding & builds") { go("antigravity") }; Hair()
+                SRow("Connectors", Ic.Hub, sub = "GitHub, Notion, Google & connected apps") { go("connectors") }; Hair()
+                SRow("Skills", Ic.AutoAwesome, sub = "Auto-routed skills for chat & bots", value = Skills.list.size.takeIf { it > 0 }?.toString()) { go("skills") }; Hair()
+                SRow("Your ${Brand.NAME}", Ic.PersonOutline, sub = "Memory, work role & reply preferences") { go("assistant") }
             }
-            SectionLabel("Developer")
+            SectionLabel("Appearance & Voice")
             Group {
-                SRow("Developer tools", Ic.Code, sub = "Linux · Python, Node, C++, PHP…") { go("devtools") }; Hair()
-                SRow("Terminal", Ic.Terminal, sub = "Linux shell — run commands yourself") { go("terminal") }
+                SRow("Customize", Ic.Palette, sub = "Theme, colours, fonts, visi avatars & motion") { go("customize") }; Hair()
+                SRow("Voice & Live Call", Ic.GraphicEq, sub = "Gemini Live, Kokoro & natural speech") { go("voice") }; Hair()
+                SRow(Brand.NAME + " Browser", Ic.Globe, sub = "Theme, address bar & search engine") { go("browsercustomize") }
             }
-            SectionLabel("Appearance")
+            SectionLabel("App & Privacy")
             Group {
-                SRow("Customize", Ic.Palette, sub = "Theme, colours, fonts, bots, header avatar, motion") { go("customize") }; Hair()
-                SRow("Your ${Brand.NAME}", Ic.AutoAwesome) { go("assistant") }; Hair()
-                SRow(Brand.NAME + " Browser", Ic.Globe, sub = "Theme, address bar, home page, search engine") { go("browsercustomize") }
-            }
-            SectionLabel("App")
-            Group {
-                SRow("Capabilities", Ic.Tune) { go("capabilities") }; Hair()
+                SRow("Capabilities", Ic.Tune, sub = "Web search, tools & approvals") { go("capabilities") }; Hair()
                 SRow("Notifications", Ic.NotificationsNone) { go("notifications") }; Hair()
-                SRow("Privacy", Ic.Shield) { go("privacy") }; Hair()
-                SRow("Voice and dictation", Ic.GraphicEq) { go("voice") }; Hair()
-                SRow("App", Ic.PhoneAndroid) { go("app") }
+                SRow("Privacy & Data", Ic.Shield) { go("privacy") }; Hair()
+                SRow("About & Diagnostics", Ic.PhoneAndroid) { go("app") }
+            }
+            SectionLabel("Developer (Advanced)")
+            Group {
+                SRow("Developer tools", Ic.Code, sub = "Axion Linux · Python, Node, C++, PHP…") { go("devtools") }; Hair()
+                SRow("Terminal", Ic.Terminal, sub = "Linux shell — run commands directly") { go("terminal") }
             }
         }
     }

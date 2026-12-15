@@ -803,7 +803,7 @@ fun UserBubble(m: Msg) {
 /** Thinking: the brand mark spinning smoothly with a gentle breathe, left aligned under the user message. */
 @Composable
 fun ThinkingDots() {
-    Box(Modifier.padding(vertical = 4.dp)) { VisiAvatar(S.choice["header.visiFigure"] ?: "visitor", S.choice["header.visiMood"] ?: "warm", S.choice["header.visiForm"] ?: "figure", "think", 34.dp, framing = "face") }
+    Box(Modifier.padding(vertical = 4.dp)) { VisiAvatar(S.choice["header.visiFigure"] ?: "visitor", S.choice["header.visiMood"] ?: "warm", S.choice["header.visiForm"] ?: "figure", "think", 34.dp, animate = false, framing = "face") }
 }
 
 @Composable
@@ -829,7 +829,7 @@ fun AiMsg(chatId: String, botId: String?, m0: Msg, isLast: Boolean, onTool: () -
             // Main chat: small white AI Orb (thinking while streaming), never the old avatar.
             // Bots keep their own avatar.
             if (bot != null) BotSlot(chatId, m, bot, true)
-            else VisiAvatar(S.choice["header.visiFigure"] ?: "visitor", S.choice["header.visiMood"] ?: "warm", S.choice["header.visiForm"] ?: "figure", if (m.streaming) "think" else "idle", 34.dp, framing = "face")
+            else VisiAvatar(S.choice["header.visiFigure"] ?: "visitor", S.choice["header.visiMood"] ?: "warm", S.choice["header.visiForm"] ?: "figure", if (m.streaming) "think" else "idle", 34.dp, animate = false, framing = "face")
             Text(bot?.name ?: Brand.NAME, color = p.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 8.dp))
         }
         // 2.9.1: the activity card lives inside the assistant message, under the avatar and name, above the reply text.

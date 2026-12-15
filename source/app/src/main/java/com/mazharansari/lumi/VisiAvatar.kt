@@ -2,6 +2,9 @@ package com.mazharansari.lumi
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Outline
+import android.view.View
+import android.view.ViewOutlineProvider
 import android.util.Base64
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -46,6 +49,14 @@ fun visiMoodForBot(bot: Bot) = S.choice["bot.visiMood:" + bot.id]?.takeIf { it i
 fun visiFormForBot(bot: Bot) = if (S.choice["bot.visiForm:" + bot.id] == "ball") "ball" else "figure"
 
 private val visiSnapshots = mutableMapOf<String, Bitmap>()
+private var visiSnapTurn by mutableIntStateOf(0)
+private val visiSnapActive = mutableStateOf<String?>(null)
+
+private fun visiSnapFile(ctx: android.content.Context, key: String): java.io.File {
+    val dir = java.io.File(ctx.cacheDir, "visi_snaps").apply { mkdirs() }
+    val safe = key.replace(Regex("[^A-Za-z0-9_-]"), "_")
+    return java.io.File(dir, "$safe.png")
+}
 
 @Composable
 fun VisiAvatar(
@@ -65,18 +76,31 @@ fun VisiAvatar(
     val feel = if (mood in VISI_FEELINGS) mood else "warm"
     val frm = if (form == "ball") "ball" else "figure"
     val discBg = pal.card
-    val key = "$fig|$feel|$frm|$framing|" + discBg.value
+    val key = "v2|$fig|$feel|$frm|$framing|" + discBg.value
     if (!animate) {
-        var bmp by remember(key) { mutableStateOf(visiSnapshots[key]) }
-        Box(modifier.size(size).clip(CircleShape).background(discBg).border(0.8.dp, pal.line, CircleShape), contentAlignment = Alignment.Center) {
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        var bmp by remember(key) {
+            mutableStateOf(visiSnapshots[key] ?: runCatching {
+                val f = visiSnapFile(ctx, key)
+                if (f.exists()) BitmapFactory.decodeFile(f.path)?.also { visiSnapshots[key] = it } else null
+            }.getOrNull())
+        }
+        val activeKey = visiSnapActive.value
+        val canRenderNow = bmp == null && (activeKey == null || activeKey == key)
+        DisposableEffect(key, bmp) {
+            if (bmp == null && visiSnapActive.value == null) visiSnapActive.value = key
+            onDispose { if (visiSnapActive.value == key) visiSnapActive.value = null }
+        }
+        LaunchedEffect(visiSnapTurn, bmp) {
+            if (bmp == null && visiSnapActive.value == null) visiSnapActive.value = key
+        }
+        val outerMod = if (bmp == null && canRenderNow) modifier.size(size) else modifier.size(size).clip(CircleShape).background(discBg).border(0.8.dp, pal.line, CircleShape)
+        Box(outerMod, contentAlignment = Alignment.Center) {
             if (bmp != null) {
                 Image(bmp!!.asImageBitmap(), null, Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
-            } else {
-                // Real visi WebGL frame, captured via visiSnapshot() (256x256 PNG)
-                // and cached by figure|mood|form|framing for the list rows.
+            } else if (canRenderNow) {
+                // Capture 1 WebGL snapshot at a time so Android GPU never drops WebGL contexts.
                 VisiWebView(fig, feel, frm, "idle", size, Modifier, framing, still = true) { web ->
-                    // Retry until the real WebGL frame is captured (figure pixels
-                    // differ from the disc background); never cache a blank disc.
                     fun attempt(n: Int) {
                         web.postDelayed({
                             web.evaluateJavascript("window.visiSnapshot&&window.visiSnapshot()") { raw ->
@@ -97,16 +121,30 @@ fun VisiAvatar(
                                                 val db = kotlin.math.abs(android.graphics.Color.blue(pxv) / 255f - bg.blue)
                                                 if (dr + dg + db > 0.25f) visible++
                                             }
-                                            if (visible > shot.width * shot.height / 50) { visiSnapshots[key] = shot; bmp = shot; done = true }
+                                            if (visible > shot.width * shot.height / 50) {
+                                                visiSnapshots[key] = shot
+                                                runCatching { visiSnapFile(ctx, key).outputStream().use { shot.compress(Bitmap.CompressFormat.PNG, 95, it) } }
+                                                bmp = shot
+                                                done = true
+                                            }
                                         }
                                     }
                                 }
-                                if (!done && n < 6) attempt(n + 1)
+                                if (done) {
+                                    if (visiSnapActive.value == key) visiSnapActive.value = null
+                                    visiSnapTurn++
+                                } else if (n < 6) {
+                                    attempt(n + 1)
+                                } else {
+                                    if (visiSnapActive.value == key) visiSnapActive.value = null
+                                    visiSnapTurn++
+                                }
                             }
-                        }, if (n == 0) 700 else 900)
+                        }, if (n == 0) 650 else 800)
                     }
                     attempt(0)
                 }
+                Box(Modifier.matchParentSize().border(0.8.dp, pal.line, CircleShape))
             }
         }
         return
@@ -121,8 +159,11 @@ fun VisiAvatar(
     if (voiceLevel != null) LaunchedEffect(Unit) {
         while (true) { holder[0]?.evaluateJavascript("window.visiVoice&&window.visiVoice(" + voiceLevel().coerceIn(0f, 1f) + ")", null); delay(50) }
     }
-    Box(modifier.size(size).clip(CircleShape).background(discBg).border(0.8.dp, pal.line, CircleShape), contentAlignment = Alignment.Center) {
+    // Native oval clip lives on the WebView (ViewOutlineProvider) — Compose .clip(CircleShape)
+    // on a hardware-accelerated WebGL WebView renders blank on many Mali/Adreno GPUs.
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
         VisiWebView(fig, feel, frm, activity, size, Modifier, framing, still = false) { holder[0] = it }
+        Box(Modifier.matchParentSize().border(0.8.dp, pal.line, CircleShape))
     }
 }
 
@@ -137,11 +178,24 @@ private fun VisiWebView(figure: String, mood: String, form: String, activity: St
         WebView(c).apply {
             // Opaque disc background: transparent WebGL composites invisible
             // on this phone's GPU, so the canvas is opaque (see visi.html).
+            layoutParams = android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            )
             setBackgroundColor(bgArgb)
-            setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+            // Keep default LAYER_TYPE_NONE so Chromium WebView composites WebGL directly
+            // onto the hardware-accelerated window surface without a blank offscreen FBO.
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, o: Outline) { o.setOval(0, 0, v.width, v.height) }
+            }
+            clipToOutline = true
             isVerticalScrollBarEnabled = false; isHorizontalScrollBarEnabled = false
             overScrollMode = WebView.OVER_SCROLL_NEVER
-            settings.javaScriptEnabled = true; settings.allowFileAccess = true; settings.allowContentAccess = false
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.allowFileAccess = true
+            settings.allowContentAccess = false
+            webChromeClient = android.webkit.WebChromeClient()
             @Suppress("DEPRECATION") settings.allowFileAccessFromFileURLs = true
             @Suppress("DEPRECATION") settings.allowUniversalAccessFromFileURLs = true
             webViewClient = object : WebViewClient() {

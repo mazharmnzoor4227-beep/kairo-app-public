@@ -309,13 +309,17 @@ fun DrawerContent(close: () -> Unit) {
                 Text("No chats yet. Tap New chat to start.", color = p.muted, fontSize = 14.sp,
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
             if (dq.isNotBlank() && !anyHit) Text("No chats match “" + dq + "”.", color = p.muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-            DrawerRow("View all chats", Ic.ChatBubbleOutline, "Every main, bot and project chat") { go { S.push(Screen.AllChats) } }
-            Text("WORKSPACE", color = p.muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.padding(start = 24.dp, top = 16.dp, bottom = 4.dp))
-            DrawerRow("Connectors", Ic.Hub, "Notion, GitHub and other connected apps") { go { S.push(Screen.Page("connectors")) } }
-            DrawerRow("Providers", Ic.Key, "Gemini, OpenRouter, Grok keys") { go { S.push(Screen.Page("providers")) } }
+            DrawerRow("View all chats", Ic.ChatBubbleOutline, "All main, bot & project chats") { go { S.push(Screen.AllChats) } }
+            HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), thickness = 0.6.dp, color = p.line)
+            Text("WORKSPACE", color = p.muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.padding(start = 24.dp, top = 4.dp, bottom = 4.dp))
+            DrawerRow("Providers", Ic.Key, "Gemini, Groq, OpenRouter & API keys") { go { S.push(Screen.Page("providers")) } }
+            DrawerRow("Connectors", Ic.Hub, "GitHub, Notion, Google & apps") { go { S.push(Screen.Page("connectors")) } }
+            DrawerRow("Skills", Ic.AutoAwesome, "Auto-routed agent skills") { go { S.push(Screen.Page("skills")) } }
             DrawerRow("Memory", Ic.Brain, "What Axion remembers about you") { go { S.push(Screen.Page("memory")) } }
-            DrawerRow("Skills", Ic.AutoAwesome, "Installed skills the agent can use") { go { S.push(Screen.Page("skills")) } }
-            DrawerRow("Browser", Ic.Globe, "Axion's own browser") { go { S.push(Screen.Page("browser")) } }
+            DrawerRow("Browser", Ic.Globe, "Axion's built-in browser") { go { S.push(Screen.Page("browser")) } }
+            HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), thickness = 0.6.dp, color = p.line)
+            Text("APPEARANCE", color = p.muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.padding(start = 24.dp, top = 4.dp, bottom = 4.dp))
+            DrawerRow("Customize & Avatars", Ic.Palette, "Themes, colours & visi avatars") { go { S.push(Screen.Page("customize")) } }
             Spacer(16.dp)
         }
         HorizontalDivider(thickness = 0.6.dp, color = p.line)

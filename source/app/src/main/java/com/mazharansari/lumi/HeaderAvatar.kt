@@ -144,8 +144,8 @@ fun HeaderAvatarInteractive() {
     // Perf: derivedStateOf so step/streaming map churn only recomposes the header when busy actually flips.
     val busy by remember { derivedStateOf { S.streaming.values.any { it } || ToolRun.steps.values.any { l -> l.any { it.status == "running" || it.status == "approve" } } } }
     val haptic = androidx.compose.ui.platform.LocalView.current
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    Box(Modifier.size(66.dp)
+    val sz = HeaderAv.size.dp
+    Box(Modifier.size(sz + 4.dp)
         .pointerInput(Unit) {
             detectTapGestures(onLongPress = { HeaderAv.resizing = true; haptic.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) },
                 onTap = { if (HeaderAv.resizing) { HeaderAv.resizing = false; S.save() } })
@@ -166,7 +166,7 @@ fun HeaderAvatarInteractive() {
         }, contentAlignment = Alignment.Center) {
         // Mazhar 2026-12-15 (visi PDF): Home header shows the visi avatar,
         // thinking while working.
-        HeaderAvatarView(busy, 62.dp)
+        HeaderAvatarView(busy, sz)
         if (HeaderAv.resizing) Box(Modifier.matchParentSize().border(1.5.dp, Coral, CircleShape))
         if (HeaderAv.resizing) Text(HeaderAv.size.roundToInt().toString() + " dp", color = Color.White, fontSize = 11.sp,
             modifier = Modifier.align(Alignment.BottomCenter).offset(y = 14.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 8.dp, vertical = 2.dp))
