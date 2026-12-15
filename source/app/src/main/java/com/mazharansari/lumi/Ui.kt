@@ -239,8 +239,8 @@ fun PillButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? =
     // 2.8.1 single button system: 44dp minimum height, pill radius, 16dp side padding, 14sp medium, one line.
     Row(modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(50)).background(if (solid) pal.text else Color.Transparent)
         .then(if (solid) Modifier else Modifier.border(1.dp, pal.line, RoundedCornerShape(50)))
-        .press(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-        if (icon != null) { Icon(icon, null, tint = if (solid) pal.onText else pal.text, modifier = Modifier.size(18.dp * Tok.iconScale)); Spacer(Modifier.width(6.dp)) }
+        .press(onClick = onClick).padding(horizontal = 11.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        if (icon != null) { Icon(icon, null, tint = if (solid) pal.onText else pal.text, modifier = Modifier.size(18.dp * Tok.iconScale)); Spacer(Modifier.width(5.dp)) }
         Text(text, color = if (solid) pal.onText else pal.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }

@@ -1,5 +1,5 @@
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<style>html,body{margin:0;padding:0;width:100vw;height:100vh;overflow:hidden;border-radius:50%}canvas{display:block;position:fixed;inset:0;width:100vw;height:100vh;border-radius:50%;touch-action:none}#c2{display:none}</style>
+<style>html,body{margin:0;padding:0;width:100vw;height:100vh;overflow:hidden;background:transparent!important}canvas{display:block;position:fixed;inset:0;width:100vw;height:100vh;background:transparent!important;touch-action:none}#c2{display:none}</style>
 <script>/*__VP__*/</script>
 <script src="visi.bundle.js"></script></head><body><canvas id="c"></canvas><canvas id="c2"></canvas><script>
 (function(){
@@ -8,40 +8,24 @@ var q=new URLSearchParams(location.search);
 function P(k,d){return vp[k]||q.get(k)||d;}
 var figure=P('figure','visitor'), feeling=P('feeling','warm'), form=P('form','figure');
 var activity=P('activity','idle'), framing=P('framing','bust'), still=P('still','0')==='1';
-var bgHex=(P('bg','17171c')+'').replace('#','');
-var bgR=parseInt(bgHex.substr(0,2),16)/255, bgG=parseInt(bgHex.substr(2,2),16)/255, bgB=parseInt(bgHex.substr(4,2),16)/255;
-document.documentElement.style.background='#'+bgHex;
-document.body.style.background='#'+bgHex;
 
 var glCtx=null;
 var origGetContext=HTMLCanvasElement.prototype.getContext;
 HTMLCanvasElement.prototype.getContext=function(type,attrs){
   var isGl=(type==='webgl'||type==='experimental-webgl'||type==='webgl2');
   if(isGl){
-    attrs=Object.assign({},attrs||{},{alpha:false,premultipliedAlpha:false,preserveDrawingBuffer:true,antialias:false});
+    attrs=Object.assign({},attrs||{},{alpha:true,premultipliedAlpha:true,preserveDrawingBuffer:true,antialias:false});
   }
   var ctx=origGetContext.call(this,type,attrs);
-  if(isGl&&ctx){
-    glCtx=ctx;
-    try{
-      ctx.enable(ctx.BLEND);
-      ctx.blendFunc(ctx.ONE,ctx.ONE_MINUS_SRC_ALPHA);
-    }catch(e){}
-  }
+  if(isGl&&ctx) glCtx=ctx;
   return ctx;
 };
-if(window.WebGLRenderingContext){
-  var realClearColor=WebGLRenderingContext.prototype.clearColor;
-  WebGLRenderingContext.prototype.clearColor=function(){return realClearColor.call(this,bgR,bgG,bgB,1);};
-}
 
 var canvas=document.getElementById('c');
 var c2=document.getElementById('c2');
-canvas.style.background='#'+bgHex;
-c2.style.background='#'+bgHex;
 
-// High-quality volumetric 2D fallback (only used if Android WebView WebGL fails or draws blank)
-var using2d=false, voiceLvl=0, accentPulse=0, raf2d=0;
+// Transparent high-res volumetric 2D fallback (only activates if WebGL fails or draws empty)
+var using2d=false, voiceLvl=0, raf2d=0;
 var MOODS={
   warm:['#ff8a65','#f06292','#7c4dff','#3f51b5'],
   calm:['#64b5f6','#4dd0e1','#5c6bc0','#283593'],
@@ -55,9 +39,8 @@ var MOODS={
   disdainful:['#ce93d8','#9575cd','#5e35b1','#311b92'],
   neutral:['#b0bec5','#90a4ae','#607d8b','#37474f']
 };
-var FIG_TINT={
-  keeper:0, visitor:18, sprout:-35, sentinel:195, lantern:42, flame:-14, warden:220
-};
+var FIG_TINT={keeper:0,visitor:18,sprout:-35,sentinel:195,lantern:42,flame:-14,warden:220};
+
 function start2d(){
   if(using2d) return;
   using2d=true;
@@ -65,17 +48,15 @@ function start2d(){
   c2.style.display='block';
   var t0=performance.now();
   function draw(now){
-    var dpr=Math.min(window.devicePixelRatio||2,3);
-    var w=Math.max(c2.clientWidth||window.innerWidth||200,64);
-    var h=Math.max(c2.clientHeight||window.innerHeight||200,64);
+    var dpr=Math.min(window.devicePixelRatio||3,3);
+    var w=Math.max(c2.clientWidth||window.innerWidth||256,128);
+    var h=Math.max(c2.clientHeight||window.innerHeight||256,128);
     if(c2.width!==Math.round(w*dpr)||c2.height!==Math.round(h*dpr)){
       c2.width=Math.round(w*dpr); c2.height=Math.round(h*dpr);
     }
     var ctx=c2.getContext('2d');
     var W=c2.width, H=c2.height, cx=W*0.5, cy=H*0.52, S=Math.min(W,H);
     ctx.clearRect(0,0,W,H);
-    ctx.fillStyle='#'+bgHex;
-    ctx.fillRect(0,0,W,H);
 
     var t=still?0:(now-t0)/1000;
     var actSpeed=(activity==='think'||activity==='work')?3.2:(activity==='speak'?5.0:(activity==='listen'?2.2:1.3));
@@ -88,48 +69,28 @@ function start2d(){
     ctx.save();
     if(hueShift!==0) ctx.filter='hue-rotate('+hueShift+'deg)';
 
-    // Ambient outer aura glow
-    var aura=ctx.createRadialGradient(cx+sway,cy-S*0.05+bob,S*0.06,cx+sway,cy+bob,S*0.48);
-    aura.addColorStop(0,pal[0]+'55');
-    aura.addColorStop(0.55,pal[2]+'22');
-    aura.addColorStop(1,'rgba(0,0,0,0)');
-    ctx.fillStyle=aura;
-    ctx.beginPath(); ctx.arc(cx+sway,cy+bob,S*0.48,0,Math.PI*2); ctx.fill();
-
     var isBall=(form==='ball');
-    if(!isBall){
-      // Soft volumetric bust/shoulders tailored by figure
+    if(!isBall&&framing!=='face'){
       var bw=S*(figure==='keeper'||figure==='sentinel'||figure==='warden'?0.34:(figure==='lantern'?0.22:0.28));
-      var bh=S*0.30;
-      var by=cy+S*0.24+bob*0.5;
+      var bh=S*0.30, by=cy+S*0.24+bob*0.5;
       var bgGrad=ctx.createRadialGradient(cx+sway-bw*0.2,by-bh*0.35,S*0.02,cx+sway,by,bw*1.25);
-      bgGrad.addColorStop(0,pal[1]);
-      bgGrad.addColorStop(0.55,pal[2]);
-      bgGrad.addColorStop(1,pal[3]+'00');
+      bgGrad.addColorStop(0,pal[1]); bgGrad.addColorStop(0.55,pal[2]); bgGrad.addColorStop(1,pal[3]+'00');
       ctx.fillStyle=bgGrad;
       ctx.beginPath();
       ctx.ellipse(cx+sway,by,bw*(1+breath),bh,0,Math.PI,Math.PI*2);
-      ctx.lineTo(cx+sway+bw,by+bh*0.9);
-      ctx.lineTo(cx+sway-bw,by+bh*0.9);
-      ctx.closePath();
+      ctx.lineTo(cx+sway+bw,by+bh*0.9); ctx.lineTo(cx+sway-bw,by+bh*0.9); ctx.closePath();
       ctx.fill();
     }
 
-    // 3D volumetric head (shape varies per visi character)
-    var hx=cx+sway, hy=isBall?cy+bob:cy-S*0.07+bob;
-    var rx=S*(isBall?0.27:(figure==='sprout'?0.25:(figure==='keeper'?0.18:(figure==='sentinel'?0.21:0.22))))*(1+breath);
-    var ry=S*(isBall?0.27:(figure==='visitor'||figure==='flame'?0.26:(figure==='lantern'?0.20:0.23)))*(1-breath*0.5);
-
+    var hx=cx+sway, hy=(isBall||framing==='face')?cy+bob:cy-S*0.07+bob;
+    var sc=(framing==='face')?1.32:1.0;
+    var rx=S*sc*(isBall?0.27:(figure==='sprout'?0.25:(figure==='keeper'?0.18:(figure==='sentinel'?0.21:0.22))))*(1+breath);
+    var ry=S*sc*(isBall?0.27:(figure==='visitor'||figure==='flame'?0.26:(figure==='lantern'?0.20:0.23)))*(1-breath*0.5);
     var hGrad=ctx.createRadialGradient(hx-rx*0.28,hy-ry*0.32,rx*0.06,hx,hy+ry*0.1,Math.max(rx,ry)*1.18);
-    hGrad.addColorStop(0,'#ffffff');
-    hGrad.addColorStop(0.16,pal[0]);
-    hGrad.addColorStop(0.58,pal[1]);
-    hGrad.addColorStop(0.88,pal[2]);
-    hGrad.addColorStop(1,pal[3]);
+    hGrad.addColorStop(0,'#ffffff'); hGrad.addColorStop(0.16,pal[0]); hGrad.addColorStop(0.58,pal[1]); hGrad.addColorStop(0.88,pal[2]); hGrad.addColorStop(1,pal[3]);
 
     ctx.save();
-    ctx.shadowColor=pal[0]+'99';
-    ctx.shadowBlur=S*0.08;
+    ctx.shadowColor=pal[0]+'88'; ctx.shadowBlur=S*0.07;
     ctx.fillStyle=hGrad;
     ctx.beginPath();
     if(figure==='sentinel'&&!isBall){
@@ -144,27 +105,14 @@ function start2d(){
     }
     ctx.fill();
     ctx.restore();
-
-    // Soft rim highlight
-    ctx.strokeStyle='rgba(255,255,255,0.28)';
-    ctx.lineWidth=Math.max(1.5,S*0.01);
-    ctx.stroke();
     ctx.restore();
 
-    // Expressive glowing eyes with smooth blink
     var blinkCycle=still?1:((t%4.2)>4.02?0.12:1);
-    var eyeSep=rx*0.38;
-    var eyeW=rx*0.14;
-    var eyeH=ry*(feeling==='delighted'?0.18:0.20)*blinkCycle;
-    var ey=hy-ry*0.04;
+    var eyeSep=rx*0.38, eyeW=rx*0.14, eyeH=ry*(feeling==='delighted'?0.18:0.20)*blinkCycle, ey=hy-ry*0.04;
     ctx.save();
-    ctx.shadowColor='rgba(255,255,255,0.95)';
-    ctx.shadowBlur=S*0.045;
-    ctx.fillStyle='#ffffff';
+    ctx.shadowColor='rgba(255,255,255,0.95)'; ctx.shadowBlur=S*0.04; ctx.fillStyle='#ffffff';
     [-1,1].forEach(function(side){
-      ctx.beginPath();
-      ctx.ellipse(hx+side*eyeSep,ey,eyeW,Math.max(eyeH,1.5),0,0,Math.PI*2);
-      ctx.fill();
+      ctx.beginPath(); ctx.ellipse(hx+side*eyeSep,ey,eyeW,Math.max(eyeH,1.5),0,0,Math.PI*2); ctx.fill();
     });
     ctx.restore();
 
@@ -180,13 +128,11 @@ function checkWebGLPixels(){
     var w=canvas.width, h=canvas.height;
     var buf=new Uint8Array(w*h*4);
     glCtx.readPixels(0,0,w,h,glCtx.RGBA,glCtx.UNSIGNED_BYTE,buf);
-    var br=Math.round(bgR*255), bg=Math.round(bgG*255), bb=Math.round(bgB*255);
-    var diff=0, step=Math.max(1,Math.floor((w*h)/400));
+    var visible=0, step=Math.max(1,Math.floor((w*h)/400));
     for(var i=0;i<w*h;i+=step){
-      var idx=i*4;
-      if(Math.abs(buf[idx]-br)+Math.abs(buf[idx+1]-bg)+Math.abs(buf[idx+2]-bb)>35) diff++;
+      if(buf[i*4+3]>25) visible++;
     }
-    if(diff<5) start2d();
+    if(visible<5) start2d();
   }catch(e){ start2d(); }
 }
 
@@ -231,15 +177,15 @@ window.visiSetFigure=function(f){figure=f; if(visi&&f&&!using2d)try{visi.charact
 window.visiSetFeeling=function(name,hold){if(!name)return; feeling=name; if(visi&&!using2d)try{visi.setRestingMood(name); visi.feel(name,hold?{hold:hold}:undefined);}catch(e){}};
 window.visiSetForm=function(f){form=f; if(visi&&!using2d&&(f==='ball'||f==='figure'))try{visi.form(f);}catch(e){}};
 window.visiSetActivity=function(a){setActivity(a);};
-window.visiAccent=function(name){accentPulse=1; if(visi&&!using2d)try{visi.accent(name);}catch(e){}};
+window.visiAccent=function(name){if(visi&&!using2d)try{visi.accent(name);}catch(e){}};
 window.visiVoice=function(level){voiceLvl=level==null?0:Math.max(0,Math.min(1,level)); if(visi&&!using2d)try{visi.voice(level==null?null:voiceLvl);}catch(e){}};
 window.visiSnapshot=function(){
   try{
     var src=using2d?c2:canvas;
-    var off=document.createElement('canvas'); off.width=320; off.height=320;
+    var off=document.createElement('canvas'); off.width=512; off.height=512;
     var ctx=off.getContext('2d');
-    ctx.fillStyle='#'+bgHex; ctx.fillRect(0,0,320,320);
-    ctx.drawImage(src,0,0,320,320);
+    ctx.clearRect(0,0,512,512);
+    ctx.drawImage(src,0,0,512,512);
     return off.toDataURL('image/png');
   }catch(e){return '';}
 };

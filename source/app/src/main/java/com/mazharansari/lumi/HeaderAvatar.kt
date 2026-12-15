@@ -45,7 +45,7 @@ import kotlin.math.sin
 
 /** 2.8.1: the home-screen header avatar. Choice: "shape:N" (animated bot set), "bot:<id>" (one of your bots), "image" (gallery photo, cropped round). */
 object HeaderAv {
-    const val MIN = 32f; const val MAX = 96f; const val DEF = 48f
+    const val MIN = 48f; const val MAX = 180f; const val DEF = 96f
     var choice by mutableStateOf("shape:" + MAIN_BOT)
     var size by mutableFloatStateOf(DEF)
     var imgVer by mutableIntStateOf(0)
@@ -144,7 +144,7 @@ fun HeaderAvatarInteractive() {
     // Perf: derivedStateOf so step/streaming map churn only recomposes the header when busy actually flips.
     val busy by remember { derivedStateOf { S.streaming.values.any { it } || ToolRun.steps.values.any { l -> l.any { it.status == "running" || it.status == "approve" } } } }
     val haptic = androidx.compose.ui.platform.LocalView.current
-    val sz = HeaderAv.size.dp
+    val sz = HeaderAv.size.coerceAtMost(56f).dp
     Box(Modifier.size(sz + 4.dp)
         .pointerInput(Unit) {
             detectTapGestures(onLongPress = { HeaderAv.resizing = true; haptic.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) },
@@ -188,7 +188,7 @@ fun HeaderAvatarSettings() {
     SectionLabel("Header avatar")
     Group {
         Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.height(108.dp), contentAlignment = Alignment.Center) { HeaderAvatarView(previewWorking) }
+            Box(Modifier.height(188.dp), contentAlignment = Alignment.Center) { HeaderAvatarView(previewWorking) }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton(if (previewWorking) "Show idle" else "Show working", solid = false) { previewWorking = !previewWorking }

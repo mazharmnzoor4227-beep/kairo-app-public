@@ -380,7 +380,7 @@ fun MadeFileCard26(f: File) {
                 }.getOrNull() } }
             val b = bmp
             Box(Modifier.fillMaxWidth().heightIn(max = 320.dp).background(Color(0xFF141419)).clickable { openFile26(ctx, f) }, contentAlignment = Alignment.Center) {
-                if (b != null) Image(b, f.name, Modifier.fillMaxWidth(), contentScale = ContentScale.Fit)
+                if (b != null) Image(b, f.name, Modifier.fillMaxWidth().heightIn(max = 320.dp), contentScale = ContentScale.Fit)
                 else Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { Icon(Ic.Image, null, tint = p.muted, modifier = Modifier.size(32.dp)) }
             }
         }

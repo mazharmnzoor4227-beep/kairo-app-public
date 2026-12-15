@@ -280,6 +280,9 @@ private fun isTableSep(line: String): Boolean {
     }
     // One selection for the whole reply: long-press, drag the handles, Copy from Android's toolbar.
     // Parse state lives inside the content lambda so a lone inner recompose re-parses from zero.
+    // Column root is load-bearing: callers put Markdown inside a bubble Box, and two root
+    // children (text + file cards) would stack on top of each other in that Box.
+    Column {
     SelectionContainer {
         Column {
             var i = 0; var first = true; var prevList = false
@@ -362,4 +365,5 @@ private fun isTableSep(line: String): Boolean {
         }
     }
     if (videos) FileRefs25(text)
+    }
 }

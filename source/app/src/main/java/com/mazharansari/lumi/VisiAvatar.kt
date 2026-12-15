@@ -2,28 +2,27 @@ package com.mazharansari.lumi
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Outline
-import android.view.View
-import android.view.ViewOutlineProvider
 import android.util.Base64
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -37,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** visi (MIT, joshkim456/visi) bundled in assets/visi — see assets/visi/LICENSE. */
@@ -75,8 +75,7 @@ fun VisiAvatar(
     val fig = if (figure in VISI_FIGURES) figure else "visitor"
     val feel = if (mood in VISI_FEELINGS) mood else "warm"
     val frm = if (form == "ball") "ball" else "figure"
-    val discBg = pal.card
-    val key = "v2|$fig|$feel|$frm|$framing|" + discBg.value
+    val key = "v3|$fig|$feel|$frm|$framing"
     if (!animate) {
         val ctx = androidx.compose.ui.platform.LocalContext.current
         var bmp by remember(key) {
@@ -94,12 +93,11 @@ fun VisiAvatar(
         LaunchedEffect(visiSnapTurn, bmp) {
             if (bmp == null && visiSnapActive.value == null) visiSnapActive.value = key
         }
-        val outerMod = if (bmp == null && canRenderNow) modifier.size(size) else modifier.size(size).clip(CircleShape).background(discBg).border(0.8.dp, pal.line, CircleShape)
-        Box(outerMod, contentAlignment = Alignment.Center) {
+        // Pure floating transparent character — no dark circle disc or ring border.
+        Box(modifier.size(size), contentAlignment = Alignment.Center) {
             if (bmp != null) {
-                Image(bmp!!.asImageBitmap(), null, Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
+                Image(bmp!!.asImageBitmap(), null, Modifier.size(size), contentScale = ContentScale.Fit)
             } else if (canRenderNow) {
-                // Capture 1 WebGL snapshot at a time so Android GPU never drops WebGL contexts.
                 VisiWebView(fig, feel, frm, "idle", size, Modifier, framing, still = true) { web ->
                     fun attempt(n: Int) {
                         web.postDelayed({
@@ -107,23 +105,19 @@ fun VisiAvatar(
                                 var done = false
                                 runCatching {
                                     val b64 = raw?.trim('"')?.substringAfter("base64,", "") ?: ""
-                                    if (b64.length > 2000) {
+                                    if (b64.length > 1500) {
                                         val bytes = Base64.decode(b64, Base64.DEFAULT)
                                         val shot = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                                         if (shot != null) {
-                                            val bg = discBg
                                             var visible = 0
                                             val px = IntArray(shot.width * shot.height)
                                             shot.getPixels(px, 0, shot.width, 0, 0, shot.width, shot.height)
                                             for (pxv in px) {
-                                                val dr = kotlin.math.abs(android.graphics.Color.red(pxv) / 255f - bg.red)
-                                                val dg = kotlin.math.abs(android.graphics.Color.green(pxv) / 255f - bg.green)
-                                                val db = kotlin.math.abs(android.graphics.Color.blue(pxv) / 255f - bg.blue)
-                                                if (dr + dg + db > 0.25f) visible++
+                                                if (android.graphics.Color.alpha(pxv) > 25) visible++
                                             }
-                                            if (visible > shot.width * shot.height / 50) {
+                                            if (visible > shot.width * shot.height / 60) {
                                                 visiSnapshots[key] = shot
-                                                runCatching { visiSnapFile(ctx, key).outputStream().use { shot.compress(Bitmap.CompressFormat.PNG, 95, it) } }
+                                                runCatching { visiSnapFile(ctx, key).outputStream().use { shot.compress(Bitmap.CompressFormat.PNG, 100, it) } }
                                                 bmp = shot
                                                 done = true
                                             }
@@ -144,7 +138,6 @@ fun VisiAvatar(
                     }
                     attempt(0)
                 }
-                Box(Modifier.matchParentSize().border(0.8.dp, pal.line, CircleShape))
             }
         }
         return
@@ -159,11 +152,9 @@ fun VisiAvatar(
     if (voiceLevel != null) LaunchedEffect(Unit) {
         while (true) { holder[0]?.evaluateJavascript("window.visiVoice&&window.visiVoice(" + voiceLevel().coerceIn(0f, 1f) + ")", null); delay(50) }
     }
-    // Native oval clip lives on the WebView (ViewOutlineProvider) — Compose .clip(CircleShape)
-    // on a hardware-accelerated WebGL WebView renders blank on many Mali/Adreno GPUs.
+    // Pure floating transparent WebGL character — no background circle, no border, no clipping.
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         VisiWebView(fig, feel, frm, activity, size, Modifier, framing, still = false) { holder[0] = it }
-        Box(Modifier.matchParentSize().border(0.8.dp, pal.line, CircleShape))
     }
 }
 
@@ -171,46 +162,35 @@ private var visiHtmlTemplate: String? = null
 
 @Composable
 private fun VisiWebView(figure: String, mood: String, form: String, activity: String, size: Dp, modifier: Modifier, framing: String, still: Boolean, onReady: (WebView) -> Unit) {
-    val bg = pal.card
-    val bgHex = "%02x%02x%02x".format((bg.red * 255).toInt(), (bg.green * 255).toInt(), (bg.blue * 255).toInt())
-    val bgArgb = android.graphics.Color.rgb((bg.red * 255).toInt(), (bg.green * 255).toInt(), (bg.blue * 255).toInt())
     AndroidView(factory = { c ->
         WebView(c).apply {
-            // Opaque disc background: transparent WebGL composites invisible
-            // on this phone's GPU, so the canvas is opaque (see visi.html).
             layoutParams = android.view.ViewGroup.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(bgArgb)
-            // Keep default LAYER_TYPE_NONE so Chromium WebView composites WebGL directly
-            // onto the hardware-accelerated window surface without a blank offscreen FBO.
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(v: View, o: Outline) { o.setOval(0, 0, v.width, v.height) }
-            }
-            clipToOutline = true
+            // Fully transparent WebView so only the floating visi character is visible.
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             isVerticalScrollBarEnabled = false; isHorizontalScrollBarEnabled = false
             overScrollMode = WebView.OVER_SCROLL_NEVER
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = true
             settings.allowContentAccess = false
-            webChromeClient = android.webkit.WebChromeClient()
             @Suppress("DEPRECATION") settings.allowFileAccessFromFileURLs = true
             @Suppress("DEPRECATION") settings.allowUniversalAccessFromFileURLs = true
+            webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(v: WebView, url: String) { onReady(v) }
             }
-            // Bundle inlined into the page: a file:// subresource script is
-            // blocked by Android WebView file-access rules, which left every
-            // avatar blank. Inline = no fetch, always loads.
             val template = visiHtmlTemplate ?: run {
                 val html = c.assets.open("visi/visi.html").bufferedReader().readText()
+                // Raise WebGL DPR cap from 2 to 3 for crisp HD rendering on high-DPI Android screens.
                 val bundle = c.assets.open("visi/visi.bundle.js").bufferedReader().readText()
-                html.replace("<script src=\"visi.bundle.js\"></script>", "<script>" + bundle + "</script>")
+                    .replace("Math.min(window.devicePixelRatio||1,2)", "Math.min(window.devicePixelRatio||2,3)")
+                html.replace("<script src="visi.bundle.js"></script>", "<script>" + bundle + "</script>")
                     .also { visiHtmlTemplate = it }
             }
-            val vp = "window.__VP={figure:'$figure',feeling:'$mood',form:'$form',activity:'$activity',framing:'$framing',still:'" + (if (still) "1" else "0") + "',bg:'$bgHex'};"
+            val vp = "window.__VP={figure:'$figure',feeling:'$mood',form:'$form',activity:'$activity',framing:'$framing',still:'" + (if (still) "1" else "0") + "'};"
             loadDataWithBaseURL("https://visi.local/", template.replace("/*__VP__*/", vp), "text/html", "utf-8", null)
         }
     }, modifier = modifier.size(size))
@@ -244,13 +224,20 @@ fun VisiChoiceChips(label: String, options: List<String>, selected: String, onPi
     }
 }
 
-/** Draggable visi companion floating over a bot chat. Tap it repeatedly and it gets annoyed. */
+/**
+ * Floating visi companion inside a bot chat:
+ * - Pure floating character (no background circle, no close/cut button)
+ * - 1-finger drag anywhere on screen, 2-finger pinch to resize (72-180dp, saved)
+ * - Tap for playful reactions; reacts live when the bot is thinking, coding, or running tools.
+ */
 @Composable
 fun VisiBotCompanion(bot: Bot, chat: Chat, modifier: Modifier = Modifier) {
     val density = LocalDensity.current
-    var hidden by remember(bot.id) { mutableStateOf(false) }
     var offX by remember(bot.id) { mutableFloatStateOf(0f) }
     var offY by remember(bot.id) { mutableFloatStateOf(0f) }
+    var compSize by remember {
+        mutableFloatStateOf((S.choice["bot.companionSize"]?.toFloatOrNull() ?: 128f).coerceIn(72f, 180f))
+    }
     var mood by remember(bot.id) { mutableStateOf(visiMoodForBot(bot)) }
     var accent by remember(bot.id) { mutableStateOf<String?>(null) }
     var accentKey by remember(bot.id) { mutableIntStateOf(0) }
@@ -259,46 +246,95 @@ fun VisiBotCompanion(bot: Bot, chat: Chat, modifier: Modifier = Modifier) {
     val working = S.streaming[chat.id] == true
     val toolBusy = ToolRun.steps.values.any { l -> l.any { it.status == "running" } }
     val activity = when { toolBusy -> "work"; working -> "think"; else -> "idle" }
-    LaunchedEffect(mood) { if (mood != visiMoodForBot(bot)) { delay(3500); mood = visiMoodForBot(bot) } }
-    if (hidden) {
-        Box(modifier.offset { IntOffset(offX.roundToInt(), offY.roundToInt()) }
-            .clip(RoundedCornerShape(50)).background(pal.card).border(0.8.dp, pal.line, RoundedCornerShape(50))
-            .clickable { hidden = false }.padding(horizontal = 12.dp, vertical = 7.dp)) {
-            Text(bot.name, color = pal.text, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    var wasBusy by remember(bot.id) { mutableStateOf(false) }
+
+    // Live movement & expressive reactions while coding, running tools, or thinking.
+    LaunchedEffect(working, toolBusy) {
+        if (toolBusy || working) {
+            wasBusy = true
+            mood = "curious"
+            while (true) {
+                accent = if (toolBusy) "tilt" else "soft-nod"
+                accentKey++
+                delay(3200)
+            }
+        } else if (wasBusy) {
+            wasBusy = false
+            mood = "delighted"
+            accent = "soft-nod"
+            accentKey++
         }
-        return
     }
-    Box(modifier.offset { IntOffset(offX.roundToInt(), offY.roundToInt()) }) {
-        Box(Modifier.size(104.dp).pointerInput(bot.id) {
-            var moved = 0f
-            detectDragGestures(
-                onDragStart = { moved = 0f; mood = "curious"; accent = "tilt"; accentKey++ },
-                onDragEnd = {
-                    if (moved < with(density) { 10.dp.toPx() }) {
+    LaunchedEffect(mood, working, toolBusy) {
+        if (!working && !toolBusy && mood != visiMoodForBot(bot)) {
+            delay(3500)
+            mood = visiMoodForBot(bot)
+        }
+    }
+
+    Box(
+        modifier
+            .offset { IntOffset(offX.roundToInt(), offY.roundToInt()) }
+            .size(compSize.dp)
+            .pointerInput(bot.id) {
+                val tapSlop = with(density) { 10.dp.toPx() }
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var moved = 0f
+                    var pinched = false
+                    while (true) {
+                        val e = awaitPointerEvent()
+                        val pressedCount = e.changes.count { it.pressed }
+                        if (pressedCount >= 2) {
+                            val z = e.calculateZoom()
+                            if (z != 1f) {
+                                pinched = true
+                                compSize = (compSize * z).coerceIn(72f, 180f)
+                                e.changes.forEach { it.consume() }
+                            }
+                        } else if (pressedCount == 1) {
+                            val pan = e.calculatePan()
+                            if (pan.x != 0f || pan.y != 0f) {
+                                moved += abs(pan.x) + abs(pan.y)
+                                offX += pan.x
+                                offY += pan.y
+                                e.changes.forEach { it.consume() }
+                            }
+                        }
+                        if (pressedCount == 0) break
+                    }
+                    if (pinched) {
+                        S.choice["bot.companionSize"] = compSize.roundToInt().toString()
+                        S.save()
+                    } else if (moved < tapSlop) {
                         val now = System.currentTimeMillis()
-                        taps = if (now - lastTap > 3000) 1 else taps + 1; lastTap = now
+                        taps = if (now - lastTap > 3000) 1 else taps + 1
+                        lastTap = now
                         when {
                             taps >= 5 -> { mood = "angry"; accent = "shake"; accentKey++; taps = 0 }
                             taps >= 3 -> { mood = "startled"; accent = "tilt"; accentKey++ }
-                            else -> { mood = "curious"; accent = "soft-nod"; accentKey++ }
+                            else -> { mood = "delighted"; accent = "soft-nod"; accentKey++ }
                         }
                     }
-                },
-            ) { change, drag ->
-                change.consume(); moved += kotlin.math.abs(drag.x) + kotlin.math.abs(drag.y)
-                offX += drag.x; offY += drag.y
-            }
-        }, contentAlignment = Alignment.Center) {
-            VisiAvatar(visiFigureForBot(bot), mood, visiFormForBot(bot), activity, 104.dp, animate = true, accent = accent, accentKey = accentKey)
-        }
-        Box(Modifier.align(Alignment.TopEnd).size(24.dp).clip(CircleShape).background(pal.card)
-            .border(0.8.dp, pal.line, CircleShape).clickable { hidden = true }, contentAlignment = Alignment.Center) {
-            Text("×", color = pal.muted, fontSize = 14.sp)
-        }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        VisiAvatar(
+            visiFigureForBot(bot),
+            mood,
+            visiFormForBot(bot),
+            activity,
+            compSize.dp,
+            animate = true,
+            framing = "bust",
+            accent = accent,
+            accentKey = accentKey
+        )
     }
 }
 
-/** Shared 30fps clock for animated surfaces (was in the removed Fluffy.kt). */
+/** Shared 30fps clock for animated surfaces. */
 object AvatarClock {
     var t by mutableFloatStateOf(0f)
     private var running = false

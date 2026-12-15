@@ -844,7 +844,7 @@ fun AiMsg(chatId: String, botId: String?, m0: Msg, isLast: Boolean, onTool: () -
         // Selection/copy works inside it (Markdown/plain/code carry their SelectionContainers).
         if (m.text.isNotEmpty()) {
             val bubbleShape = RoundedCornerShape(8.dp, 22.dp, 22.dp, 22.dp)
-            Box(Modifier.padding(end = 20.dp)
+            Column(Modifier.padding(end = 20.dp)
                 .shadow(if (p.dark) 2.dp else 7.dp, bubbleShape, ambientColor = Color.Black.copy(alpha = if (p.dark) 0.35f else 0.10f), spotColor = Color.Black.copy(alpha = if (p.dark) 0.35f else 0.10f))
                 .clip(bubbleShape).background(p.composer).border(0.8.dp, p.composerLine, bubbleShape)
                 .padding(horizontal = 16.dp, vertical = 14.dp)) {
