@@ -219,7 +219,7 @@ private fun VisiWebView(figure: String, mood: String, form: String, activity: St
                 val html = c.assets.open("visi/visi.html").bufferedReader().readText()
                 val bundle = c.assets.open("visi/visi.bundle.js").bufferedReader().readText()
                     .replace("Math.min(window.devicePixelRatio||1,2)", "Math.min(window.devicePixelRatio||2,3)")
-                html.replace("<script src="visi.bundle.js"></script>", "<script>" + bundle + "</script>")
+                html.replace("<script src=\"visi.bundle.js\"></script>", "<script>" + bundle + "</script>")
                     .also { visiHtmlTemplate = it }
             }
             val vp = "window.__VP={figure:'$figure',feeling:'$mood',form:'$form',activity:'$activity',framing:'$framing',still:'" + (if (still) "1" else "0") + "'};"
