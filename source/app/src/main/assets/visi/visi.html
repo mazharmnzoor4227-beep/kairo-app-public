@@ -24,8 +24,8 @@ HTMLCanvasElement.prototype.getContext=function(type,attrs){
 var canvas=document.getElementById('c');
 var c2=document.getElementById('c2');
 
-// Transparent high-res volumetric 2D fallback (only activates if WebGL fails or draws empty)
 var using2d=false, voiceLvl=0, raf2d=0;
+var targetGazeX=0, targetGazeY=0, curGazeX=0, curGazeY=0;
 var MOODS={
   warm:['#ff8a65','#f06292','#7c4dff','#3f51b5'],
   calm:['#64b5f6','#4dd0e1','#5c6bc0','#283593'],
@@ -58,11 +58,14 @@ function start2d(){
     var W=c2.width, H=c2.height, cx=W*0.5, cy=H*0.52, S=Math.min(W,H);
     ctx.clearRect(0,0,W,H);
 
+    curGazeX+=(targetGazeX-curGazeX)*0.16;
+    curGazeY+=(targetGazeY-curGazeY)*0.16;
+
     var t=still?0:(now-t0)/1000;
-    var actSpeed=(activity==='think'||activity==='work')?3.2:(activity==='speak'?5.0:(activity==='listen'?2.2:1.3));
-    var breath=still?0:Math.sin(t*actSpeed)*0.028;
-    var sway=still?0:Math.sin(t*0.9)*S*0.015;
-    var bob=still?0:Math.sin(t*actSpeed)*S*(activity==='speak'?0.025+voiceLvl*0.03:0.012);
+    var actSpeed=(activity==='think'||activity==='work')?3.5:(activity==='speak'?5.2:(activity==='listen'?2.4:1.4));
+    var breath=still?0:Math.sin(t*actSpeed)*(activity==='speak'?0.035+voiceLvl*0.04:0.030);
+    var sway=still?0:(Math.sin(t*1.05)*S*0.020 + curGazeX*S*0.025);
+    var bob=still?0:(Math.sin(t*actSpeed)*S*(activity==='speak'?0.032+voiceLvl*0.04:(activity==='work'?0.024:0.016)) + curGazeY*S*0.015);
     var pal=MOODS[feeling]||MOODS.warm;
     var hueShift=FIG_TINT[figure]||0;
 
@@ -73,12 +76,12 @@ function start2d(){
     if(!isBall&&framing!=='face'){
       var bw=S*(figure==='keeper'||figure==='sentinel'||figure==='warden'?0.34:(figure==='lantern'?0.22:0.28));
       var bh=S*0.30, by=cy+S*0.24+bob*0.5;
-      var bgGrad=ctx.createRadialGradient(cx+sway-bw*0.2,by-bh*0.35,S*0.02,cx+sway,by,bw*1.25);
+      var bgGrad=ctx.createRadialGradient(cx+sway*0.6-bw*0.2,by-bh*0.35,S*0.02,cx+sway*0.6,by,bw*1.25);
       bgGrad.addColorStop(0,pal[1]); bgGrad.addColorStop(0.55,pal[2]); bgGrad.addColorStop(1,pal[3]+'00');
       ctx.fillStyle=bgGrad;
       ctx.beginPath();
-      ctx.ellipse(cx+sway,by,bw*(1+breath),bh,0,Math.PI,Math.PI*2);
-      ctx.lineTo(cx+sway+bw,by+bh*0.9); ctx.lineTo(cx+sway-bw,by+bh*0.9); ctx.closePath();
+      ctx.ellipse(cx+sway*0.6,by,bw*(1+breath),bh,0,Math.PI,Math.PI*2);
+      ctx.lineTo(cx+sway*0.6+bw,by+bh*0.9); ctx.lineTo(cx+sway*0.6-bw,by+bh*0.9); ctx.closePath();
       ctx.fill();
     }
 
@@ -108,11 +111,13 @@ function start2d(){
     ctx.restore();
 
     var blinkCycle=still?1:((t%4.2)>4.02?0.12:1);
-    var eyeSep=rx*0.38, eyeW=rx*0.14, eyeH=ry*(feeling==='delighted'?0.18:0.20)*blinkCycle, ey=hy-ry*0.04;
+    var eyeSep=rx*0.38, eyeW=rx*0.14, eyeH=ry*(feeling==='delighted'?0.18:0.20)*blinkCycle;
+    var exOff=curGazeX*rx*0.24, eyOff=curGazeY*ry*0.20;
+    var ey=hy-ry*0.04+eyOff;
     ctx.save();
     ctx.shadowColor='rgba(255,255,255,0.95)'; ctx.shadowBlur=S*0.04; ctx.fillStyle='#ffffff';
     [-1,1].forEach(function(side){
-      ctx.beginPath(); ctx.ellipse(hx+side*eyeSep,ey,eyeW,Math.max(eyeH,1.5),0,0,Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(hx+side*eyeSep+exOff,ey,eyeW,Math.max(eyeH,1.5),0,0,Math.PI*2); ctx.fill();
     });
     ctx.restore();
 
@@ -179,6 +184,16 @@ window.visiSetForm=function(f){form=f; if(visi&&!using2d&&(f==='ball'||f==='figu
 window.visiSetActivity=function(a){setActivity(a);};
 window.visiAccent=function(name){if(visi&&!using2d)try{visi.accent(name);}catch(e){}};
 window.visiVoice=function(level){voiceLvl=level==null?0:Math.max(0,Math.min(1,level)); if(visi&&!using2d)try{visi.voice(level==null?null:voiceLvl);}catch(e){}};
+window.visiGaze=function(nx,ny){
+  targetGazeX=Math.max(-1,Math.min(1,nx||0));
+  targetGazeY=Math.max(-1,Math.min(1,ny||0));
+  if(visi&&!using2d){
+    try{
+      if(typeof visi.gaze==='function') visi.gaze(targetGazeX,targetGazeY);
+      else if(typeof visi.look==='function') visi.look(targetGazeX,targetGazeY);
+    }catch(e){}
+  }
+};
 window.visiSnapshot=function(){
   try{
     var src=using2d?c2:canvas;

@@ -45,7 +45,7 @@ import kotlin.math.sin
 
 /** 2.8.1: the home-screen header avatar. Choice: "shape:N" (animated bot set), "bot:<id>" (one of your bots), "image" (gallery photo, cropped round). */
 object HeaderAv {
-    const val MIN = 48f; const val MAX = 180f; const val DEF = 96f
+    const val MIN = 64f; const val MAX = 200f; const val DEF = 124f
     var choice by mutableStateOf("shape:" + MAIN_BOT)
     var size by mutableFloatStateOf(DEF)
     var imgVer by mutableIntStateOf(0)
@@ -130,17 +130,17 @@ fun CustomHeaderImage(size: Dp, working: Boolean) {
 
 /** Draws the chosen header avatar at the chosen size (or [previewSize]) with idle/working animation. */
 @Composable
-fun HeaderAvatarView(working: Boolean, previewSize: Dp? = null) {
+fun HeaderAvatarView(working: Boolean, previewSize: Dp? = null, gazeX: Float = 0f, gazeY: Float = 0f) {
     val sz = previewSize ?: HeaderAv.size.dp
     VisiAvatar(S.choice["header.visiFigure"]?.takeIf { it in VISI_FIGURES } ?: "visitor",
         S.choice["header.visiMood"]?.takeIf { it in VISI_FEELINGS } ?: "warm",
         if (S.choice["header.visiForm"] == "ball") "ball" else "figure",
-        if (working) "think" else "idle", sz)
+        if (working) "think" else "idle", sz, gazeX = gazeX, gazeY = gazeY)
 }
 
 /** Header avatar with long-press then pinch to resize (32-96dp), persisted. */
 @Composable
-fun HeaderAvatarInteractive() {
+fun HeaderAvatarInteractive(gazeX: Float = 0f, gazeY: Float = 0f) {
     // Perf: derivedStateOf so step/streaming map churn only recomposes the header when busy actually flips.
     val busy by remember { derivedStateOf { S.streaming.values.any { it } || ToolRun.steps.values.any { l -> l.any { it.status == "running" || it.status == "approve" } } } }
     val haptic = androidx.compose.ui.platform.LocalView.current
@@ -166,7 +166,7 @@ fun HeaderAvatarInteractive() {
         }, contentAlignment = Alignment.Center) {
         // Mazhar 2026-12-15 (visi PDF): Home header shows the visi avatar,
         // thinking while working.
-        HeaderAvatarView(busy, sz)
+        HeaderAvatarView(busy, sz, gazeX = gazeX, gazeY = gazeY)
         if (HeaderAv.resizing) Box(Modifier.matchParentSize().border(1.5.dp, Coral, CircleShape))
         if (HeaderAv.resizing) Text(HeaderAv.size.roundToInt().toString() + " dp", color = Color.White, fontSize = 11.sp,
             modifier = Modifier.align(Alignment.BottomCenter).offset(y = 14.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 8.dp, vertical = 2.dp))

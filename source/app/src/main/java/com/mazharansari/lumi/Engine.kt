@@ -488,9 +488,13 @@ object Llm {
                 (base.take(3) + guaranteed + base.drop(3)).distinct()
             else -> base
         }
-        return (listOfNotNull(manualFirst) + ladder).distinct()
-            .filter { !needsVision || (it != AGY_SEL &&
-            Attach.vision(it.substringAfter(":"))) }.take(8)
+        val picked = (listOfNotNull(manualFirst) + ladder).distinct()
+            .filter { !needsVision || (it != AGY_SEL && Attach.vision(it.substringAfter(":"))) }
+            .take(8).toMutableList()
+        if (agyAvailable && !needsVision && AGY_SEL !in picked) {
+            if (picked.size >= 8) picked[picked.lastIndex] = AGY_SEL else picked.add(AGY_SEL)
+        }
+        return picked
     }
 
     fun autoConnect(p: String) = bg.launch {

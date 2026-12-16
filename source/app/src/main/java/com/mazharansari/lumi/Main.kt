@@ -15,6 +15,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -38,6 +40,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
@@ -380,18 +383,38 @@ fun HomeScreen(navPad: androidx.compose.ui.unit.Dp, openDrawer: () -> Unit) {
     LaunchedEffect(S.incognito) { prog.animateTo(if (S.incognito) 1f else 0f, spring(dampingRatio = 0.74f, stiffness = 190f)) }
     val pos = remember { object { var ghost = Offset.Zero; var root = Offset.Zero } }
     var focused by remember { mutableStateOf(false) }
+    var homeGazeX by remember { mutableFloatStateOf(0f) }
+    var homeGazeY by remember { mutableFloatStateOf(0f) }
+    val avSz = HeaderAv.size.dp
     var menu by remember { mutableStateOf(false) }; var rename by remember { mutableStateOf(false) }; var del by remember { mutableStateOf(false) }
     val toggleGhost = { h(Fx.H.SELECT); if (S.incognito) S.incognitoChat.msgs.clear(); S.incognito = !S.incognito }
     BoxWithConstraints(Modifier.fillMaxSize()
         .drawBehind { drawRect(androidx.compose.ui.graphics.lerp(p.bg, if (p.dark) Color.Black else p.bg, prog.value.coerceIn(0f, 1f))) }
-        .onGloballyPositioned { pos.root = it.boundsInRoot().topLeft }) {
+        .onGloballyPositioned { pos.root = it.boundsInRoot().topLeft }
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                fun updateGaze(pt: Offset) {
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    homeGazeX = ((pt.x / w) * 2f - 1f).coerceIn(-1f, 1f)
+                    homeGazeY = ((pt.y / h) * 2f - 1f).coerceIn(-1f, 1f)
+                }
+                updateGaze(down.position)
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    ev.changes.firstOrNull { it.pressed }?.let { updateGaze(it.position) }
+                    if (ev.changes.none { it.pressed }) break
+                }
+            }
+        }) {
         val W = constraints.maxWidth.toFloat(); val Hh = constraints.maxHeight.toFloat()
         val dens = LocalDensity.current
         val centerY = (Hh - with(dens) { (navPad + 80.dp).toPx() }) / 2f - with(dens) { 34.dp.toPx() }
-        ChatPane(chat, "Ask ${Brand.NAME}", navPad, dashed = S.incognito, topPad = 104.dp, onFocus = { focused = it },
+        ChatPane(chat, "Ask ${Brand.NAME}", navPad, dashed = S.incognito, topPad = (avSz + 32.dp).coerceAtLeast(108.dp), onFocus = { focused = it },
             newChat = { if (S.incognito) S.incognitoChat else Chat("c" + S.nid(), "New chat", updated = System.currentTimeMillis()).also { S.currentChat = it.id } },
             empty = {
-                Column(Modifier.fillMaxSize().padding(top = 148.dp, start = 20.dp, end = 20.dp)
+                Column(Modifier.fillMaxSize().padding(top = (avSz + 40.dp).coerceAtLeast(156.dp), start = 20.dp, end = 20.dp)
                     .graphicsLayer { val t = prog.value.coerceIn(0f, 1f); alpha = 1f - t; translationY = t * 30f },
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     // Mazhar 2026-12-15: no big orb in the middle. The AI Orb
@@ -420,7 +443,7 @@ fun HomeScreen(navPad: androidx.compose.ui.unit.Dp, openDrawer: () -> Unit) {
                 // menu left, small orb centre alone, buttons right, chat shows through.
                 Column(Modifier.fillMaxWidth().statusBarsPadding()) {
                     Box(Modifier.fillMaxWidth()) {
-                    Box(Modifier.align(Alignment.Center).padding(top = 6.dp)) { HeaderAvatarInteractive() }
+                    Box(Modifier.align(Alignment.Center).padding(top = 6.dp)) { HeaderAvatarInteractive(homeGazeX, homeGazeY) }
                     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp).layout { measurable, constraints ->
                         val hgt = 60.dp.roundToPx()
                         val placeable = measurable.measure(constraints.copy(minHeight = hgt, maxHeight = hgt))

@@ -23,7 +23,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
@@ -37,7 +39,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /** visi (MIT, joshkim456/visi) bundled in assets/visi — see assets/visi/LICENSE. */
 val VISI_FIGURES = listOf("keeper", "visitor", "sprout", "sentinel", "lantern", "flame", "warden")
@@ -71,6 +75,9 @@ fun VisiAvatar(
     voiceLevel: (() -> Float)? = null,
     accent: String? = null,
     accentKey: Int = 0,
+    gazeX: Float = 0f,
+    gazeY: Float = 0f,
+    staggerSeed: Float = 0f,
 ) {
     val fig = if (figure in VISI_FIGURES) figure else "visitor"
     val feel = if (mood in VISI_FEELINGS) mood else "warm"
@@ -93,8 +100,31 @@ fun VisiAvatar(
         LaunchedEffect(visiSnapTurn, bmp) {
             if (bmp == null && visiSnapActive.value == null) visiSnapActive.value = key
         }
-        // Pure floating transparent character — no dark circle disc or ring border.
-        Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        // Lightweight 60fps idle/working animation on top of the crisp HD snapshot
+        var visible by remember { mutableStateOf(true) }
+        val resumed = rememberResumed()
+        val working = activity == "work" || activity == "think"
+        val active = visible && resumed && bmp != null
+        if (active) LaunchedEffect(Unit) { AvatarClock.run() }
+
+        Box(
+            modifier
+                .size(size)
+                .trackVisible { if (it != visible) visible = it }
+                .graphicsLayer {
+                    if (!active) return@graphicsLayer
+                    val t = AvatarClock.t + staggerSeed
+                    val bob = if (working) -abs(sin(t * 4.2f)) * 5.dp.toPx() else sin(t * 1.8f) * 2.8.dp.toPx()
+                    val breath = if (working) 1f + 0.045f * sin(t * 5.2f) else 1f + 0.024f * sin(t * 1.6f)
+                    val sway = if (working) sin(t * 5.4f) * 6.5f else sin(t * 1.05f) * 3.2f
+                    translationY = bob
+                    scaleX = breath
+                    scaleY = breath
+                    rotationZ = sway
+                    transformOrigin = TransformOrigin(0.5f, 0.78f)
+                },
+            contentAlignment = Alignment.Center
+        ) {
             if (bmp != null) {
                 Image(bmp!!.asImageBitmap(), null, Modifier.size(size), contentScale = ContentScale.Fit)
             } else if (canRenderNow) {
@@ -109,13 +139,13 @@ fun VisiAvatar(
                                         val bytes = Base64.decode(b64, Base64.DEFAULT)
                                         val shot = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                                         if (shot != null) {
-                                            var visible = 0
+                                            var visiblePx = 0
                                             val px = IntArray(shot.width * shot.height)
                                             shot.getPixels(px, 0, shot.width, 0, 0, shot.width, shot.height)
                                             for (pxv in px) {
-                                                if (android.graphics.Color.alpha(pxv) > 25) visible++
+                                                if (android.graphics.Color.alpha(pxv) > 25) visiblePx++
                                             }
-                                            if (visible > shot.width * shot.height / 60) {
+                                            if (visiblePx > shot.width * shot.height / 60) {
                                                 visiSnapshots[key] = shot
                                                 runCatching { visiSnapFile(ctx, key).outputStream().use { shot.compress(Bitmap.CompressFormat.PNG, 100, it) } }
                                                 bmp = shot
@@ -149,10 +179,14 @@ fun VisiAvatar(
     LaunchedEffect(frm) { holder[0]?.evaluateJavascript("window.visiSetForm&&window.visiSetForm('$frm')", null) }
     LaunchedEffect(activity) { holder[0]?.evaluateJavascript("window.visiSetActivity&&window.visiSetActivity('$activity')", null) }
     LaunchedEffect(accentKey) { if (accentKey > 0 && accent != null) holder[0]?.evaluateJavascript("window.visiAccent&&window.visiAccent('$accent')", null) }
+    LaunchedEffect(gazeX, gazeY) {
+        val gx = gazeX.coerceIn(-1f, 1f)
+        val gy = gazeY.coerceIn(-1f, 1f)
+        holder[0]?.evaluateJavascript("window.visiGaze&&window.visiGaze($gx,$gy)", null)
+    }
     if (voiceLevel != null) LaunchedEffect(Unit) {
         while (true) { holder[0]?.evaluateJavascript("window.visiVoice&&window.visiVoice(" + voiceLevel().coerceIn(0f, 1f) + ")", null); delay(50) }
     }
-    // Pure floating transparent WebGL character — no background circle, no border, no clipping.
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         VisiWebView(fig, feel, frm, activity, size, Modifier, framing, still = false) { holder[0] = it }
     }
@@ -168,7 +202,6 @@ private fun VisiWebView(figure: String, mood: String, form: String, activity: St
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT
             )
-            // Fully transparent WebView so only the floating visi character is visible.
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
             isVerticalScrollBarEnabled = false; isHorizontalScrollBarEnabled = false
             overScrollMode = WebView.OVER_SCROLL_NEVER
@@ -184,10 +217,9 @@ private fun VisiWebView(figure: String, mood: String, form: String, activity: St
             }
             val template = visiHtmlTemplate ?: run {
                 val html = c.assets.open("visi/visi.html").bufferedReader().readText()
-                // Raise WebGL DPR cap from 2 to 3 for crisp HD rendering on high-DPI Android screens.
                 val bundle = c.assets.open("visi/visi.bundle.js").bufferedReader().readText()
                     .replace("Math.min(window.devicePixelRatio||1,2)", "Math.min(window.devicePixelRatio||2,3)")
-                html.replace("<script src=\"visi.bundle.js\"></script>", "<script>" + bundle + "</script>")
+                html.replace("<script src="visi.bundle.js"></script>", "<script>" + bundle + "</script>")
                     .also { visiHtmlTemplate = it }
             }
             val vp = "window.__VP={figure:'$figure',feeling:'$mood',form:'$form',activity:'$activity',framing:'$framing',still:'" + (if (still) "1" else "0") + "'};"
@@ -196,16 +228,87 @@ private fun VisiWebView(figure: String, mood: String, form: String, activity: St
     }, modifier = modifier.size(size))
 }
 
-/** Live-call visi: voice level + activity sync, character/mood from call choices. */
+/** Live-call visi: voice level + activity sync + lively speaking/listening/thinking movement. */
 @Composable
 fun VisiCallAvatar(state: CallState, size: Dp, modifier: Modifier = Modifier) {
     val figure = S.choice["call.visiFigure"]?.takeIf { it in VISI_FIGURES } ?: "visitor"
     val mood = S.choice["call.visiMood"]?.takeIf { it in VISI_FEELINGS } ?: "warm"
     val activity = when (state) { CallState.LISTENING -> "listen"; CallState.THINKING -> "think"; CallState.SPEAKING -> "speak" }
-    VisiAvatar(figure, mood, "figure", activity, size, modifier, animate = true,
+
+    var accent by remember { mutableStateOf<String?>(null) }
+    var accentKey by remember { mutableIntStateOf(0) }
+    var gazeX by remember { mutableFloatStateOf(0f) }
+    var gazeY by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(Unit) { AvatarClock.run() }
+    LaunchedEffect(state) {
+        var step = 0
+        while (true) {
+            when (state) {
+                CallState.SPEAKING -> {
+                    accent = if (step % 2 == 0) "soft-nod" else "tilt"
+                    accentKey++
+                    gazeX = sin(step * 1.3f) * 0.45f
+                    gazeY = cos(step * 0.9f) * 0.2f
+                    delay(1800)
+                }
+                CallState.THINKING -> {
+                    accent = "tilt"
+                    accentKey++
+                    gazeX = if (step % 2 == 0) -0.55f else 0.55f
+                    gazeY = -0.35f
+                    delay(2000)
+                }
+                CallState.LISTENING -> {
+                    accent = "soft-nod"
+                    accentKey++
+                    gazeX = sin(step * 0.8f) * 0.35f
+                    gazeY = 0.05f
+                    delay(2800)
+                }
+            }
+            step++
+        }
+    }
+
+    VisiAvatar(
+        figure = figure,
+        mood = mood,
+        form = "figure",
+        activity = activity,
+        size = size,
+        modifier = modifier.graphicsLayer {
+            val t = AvatarClock.t
+            val lvl = CallLevels.level().coerceIn(0f, 1f)
+            when (state) {
+                CallState.SPEAKING -> {
+                    val pulse = 1f + 0.025f * sin(t * 4f) + lvl * 0.075f
+                    scaleX = pulse
+                    scaleY = pulse
+                    translationY = sin(t * 3.2f) * 6.dp.toPx() - lvl * 10.dp.toPx()
+                    rotationZ = sin(t * 2.4f) * (2.5f + lvl * 3.5f)
+                }
+                CallState.THINKING -> {
+                    scaleX = 1f + 0.02f * sin(t * 2.2f)
+                    scaleY = 1f + 0.02f * sin(t * 2.2f)
+                    translationY = sin(t * 2.0f) * 5.dp.toPx()
+                    rotationZ = sin(t * 1.4f) * 4.5f
+                }
+                CallState.LISTENING -> {
+                    scaleX = 1f + 0.02f * sin(t * 1.8f)
+                    scaleY = 1f + 0.02f * sin(t * 1.8f)
+                    translationY = sin(t * 1.6f) * 5.dp.toPx()
+                    rotationZ = sin(t * 0.9f) * 2.2f
+                }
+            }
+        },
+        animate = true,
         voiceLevel = { CallLevels.level() },
-        accent = if (state == CallState.LISTENING) "soft-nod" else null,
-        accentKey = if (state == CallState.LISTENING) 1 else 0)
+        accent = accent,
+        accentKey = accentKey,
+        gazeX = gazeX,
+        gazeY = gazeY
+    )
 }
 
 @Composable
@@ -226,47 +329,86 @@ fun VisiChoiceChips(label: String, options: List<String>, selected: String, onPi
 
 /**
  * Floating visi companion inside a bot chat:
- * - Pure floating character (no background circle, no close/cut button)
+ * - Hidden automatically during a Live Call (VoiceUi.call) so only 1 bot appears
  * - 1-finger drag anywhere on screen, 2-finger pinch to resize (72-180dp, saved)
- * - Tap for playful reactions; reacts live when the bot is thinking, coding, or running tools.
+ * - Lively idle floating, working/thinking motion, and voice/listen eye-tracking
  */
 @Composable
 fun VisiBotCompanion(bot: Bot, chat: Chat, modifier: Modifier = Modifier) {
+    if (VoiceUi.call) return
     val density = LocalDensity.current
     var offX by remember(bot.id) { mutableFloatStateOf(0f) }
     var offY by remember(bot.id) { mutableFloatStateOf(0f) }
     var compSize by remember {
-        mutableFloatStateOf((S.choice["bot.companionSize"]?.toFloatOrNull() ?: 128f).coerceIn(72f, 180f))
+        mutableFloatStateOf((S.choice["bot.companionSize"]?.toFloatOrNull() ?: 132f).coerceIn(72f, 180f))
     }
     var mood by remember(bot.id) { mutableStateOf(visiMoodForBot(bot)) }
     var accent by remember(bot.id) { mutableStateOf<String?>(null) }
     var accentKey by remember(bot.id) { mutableIntStateOf(0) }
+    var gazeX by remember(bot.id) { mutableFloatStateOf(0f) }
+    var gazeY by remember(bot.id) { mutableFloatStateOf(0f) }
     var taps by remember(bot.id) { mutableIntStateOf(0) }
     var lastTap by remember(bot.id) { mutableLongStateOf(0L) }
+
     val working = S.streaming[chat.id] == true
     val toolBusy = ToolRun.steps.values.any { l -> l.any { it.status == "running" } }
-    val activity = when { toolBusy -> "work"; working -> "think"; else -> "idle" }
+    val speaking = Speaker.playing != null
+    val activity = when {
+        speaking -> "speak"
+        toolBusy -> "work"
+        working -> "think"
+        else -> "idle"
+    }
     var wasBusy by remember(bot.id) { mutableStateOf(false) }
 
-    // Live movement & expressive reactions while coding, running tools, or thinking.
-    LaunchedEffect(working, toolBusy) {
-        if (toolBusy || working) {
+    LaunchedEffect(Unit) { AvatarClock.run() }
+
+    // Live movement, voice eye-tracking & expressive reactions
+    LaunchedEffect(working, toolBusy, speaking) {
+        if (speaking) {
+            mood = "delighted"
+            var tick = 0
+            while (true) {
+                // Look toward the spoken message area (left/down) and sweep naturally while speaking
+                gazeX = -0.55f + sin(tick * 1.1f) * 0.25f
+                gazeY = 0.15f + cos(tick * 0.9f) * 0.2f
+                accent = if (tick % 2 == 0) "soft-nod" else "tilt"
+                accentKey++
+                tick++
+                delay(1400)
+            }
+        } else if (toolBusy || working) {
             wasBusy = true
             mood = "curious"
+            var tick = 0
             while (true) {
                 accent = if (toolBusy) "tilt" else "soft-nod"
                 accentKey++
-                delay(3200)
+                gazeX = sin(tick * 1.4f) * 0.55f
+                gazeY = -0.2f + cos(tick * 1.1f) * 0.2f
+                tick++
+                delay(2200)
             }
-        } else if (wasBusy) {
-            wasBusy = false
-            mood = "delighted"
-            accent = "soft-nod"
-            accentKey++
+        } else {
+            if (wasBusy) {
+                wasBusy = false
+                mood = "delighted"
+                accent = "soft-nod"
+                accentKey++
+            }
+            var tick = 0
+            while (true) {
+                delay(4200)
+                accent = if (tick % 2 == 0) "soft-nod" else "tilt"
+                accentKey++
+                gazeX = sin(tick * 0.9f) * 0.35f
+                gazeY = cos(tick * 0.7f) * 0.15f
+                tick++
+            }
         }
     }
-    LaunchedEffect(mood, working, toolBusy) {
-        if (!working && !toolBusy && mood != visiMoodForBot(bot)) {
+    LaunchedEffect(mood, working, toolBusy, speaking) {
+        if (!working && !toolBusy && !speaking && mood != visiMoodForBot(bot)) {
             delay(3500)
             mood = visiMoodForBot(bot)
         }
@@ -276,6 +418,13 @@ fun VisiBotCompanion(bot: Bot, chat: Chat, modifier: Modifier = Modifier) {
         modifier
             .offset { IntOffset(offX.roundToInt(), offY.roundToInt()) }
             .size(compSize.dp)
+            .graphicsLayer {
+                val t = AvatarClock.t
+                val amp = if (working || toolBusy || speaking) 5.5.dp.toPx() else 3.5.dp.toPx()
+                val speed = if (working || toolBusy || speaking) 3.2f else 1.5f
+                translationY = sin(t * speed) * amp
+                rotationZ = sin(t * (speed * 0.55f)) * (if (working || toolBusy || speaking) 4.2f else 2.0f)
+            }
             .pointerInput(bot.id) {
                 val tapSlop = with(density) { 10.dp.toPx() }
                 awaitEachGesture {
@@ -298,6 +447,8 @@ fun VisiBotCompanion(bot: Bot, chat: Chat, modifier: Modifier = Modifier) {
                                 moved += abs(pan.x) + abs(pan.y)
                                 offX += pan.x
                                 offY += pan.y
+                                gazeX = (pan.x / 18f).coerceIn(-0.9f, 0.9f)
+                                gazeY = (pan.y / 18f).coerceIn(-0.9f, 0.9f)
                                 e.changes.forEach { it.consume() }
                             }
                         }
@@ -321,15 +472,18 @@ fun VisiBotCompanion(bot: Bot, chat: Chat, modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center
     ) {
         VisiAvatar(
-            visiFigureForBot(bot),
-            mood,
-            visiFormForBot(bot),
-            activity,
-            compSize.dp,
+            figure = visiFigureForBot(bot),
+            mood = mood,
+            form = visiFormForBot(bot),
+            activity = activity,
+            size = compSize.dp,
             animate = true,
             framing = "bust",
+            voiceLevel = if (speaking) { { 0.45f + 0.4f * abs(sin(AvatarClock.t * 6.5f)) } } else null,
             accent = accent,
-            accentKey = accentKey
+            accentKey = accentKey,
+            gazeX = gazeX,
+            gazeY = gazeY
         )
     }
 }

@@ -27,7 +27,7 @@ object Brand {
 
 /** The one accent colour; reads the Customize token so it changes live everywhere. */
 val Coral: Color get() = Tok.accent
-/** Readable colour ON an accent fill (Black & White preset accent is near-white: white text vanished). */
+/** Readable colour ON an accent fill. */
 val OnCoral: Color get() = if (Coral.luminance() > 0.5f) Color(0xFF111113) else Color.White
 
 @Immutable
@@ -42,25 +42,39 @@ data class Pal(
     /** Customize override for the message box; null = derived below. */
     val composerOverride: Color? = null,
 ) {
-    /**
-     * Message-box surface. It must read as a raised, clean sheet on the chat background in BOTH
-     * themes — never a flat grey slab: near-white on light (the old light `card` grey on a white
-     * screen was the "ajeeb dabba"), one step lighter than the cards on dark. A light custom card
-     * colour keeps only a whisper of its tint; a dark one is lifted toward white instead.
-     */
-    val composer: Color get() = composerOverride ?: if (dark) lerp(card, Color.White, 0.12f) else Color.White // Mazhar 2026-12-15: message box must stand out clearly from the background
-    /** Message-box outline: present in both themes (light used to have none, so the box dissolved). */
-    val composerLine: Color get() = if (dark) lerp(line, Color.White, 0.22f) else lerp(line, text, 0.16f)
-    /** Small filled controls sitting ON a card/composer (model pill, plus button, table header). */
+    val composer: Color get() = composerOverride ?: if (dark) lerp(card, Color.White, 0.10f) else Color.White
+    val composerLine: Color get() = if (dark) lerp(line, Color.White, 0.20f) else lerp(line, text, 0.16f)
     val chip: Color get() = if (dark) card2 else lerp(card2, Color.White, 0.55f)
-    /** Inline-code / quoted-text wash inside a reply. */
     val codeWash: Color get() = if (dark) card2 else lerp(card2, Color.White, 0.35f)
 }
 
-val DarkPal = Pal(true, Color(0xFF0A0A0B), Color(0xFF1C1C1F), Color(0xFF2B2B30), Color(0xFFF5F5F7), Color(0xFFA7A7AE),
-    Color(0xFF35353B), Color(0xFF28282D), Color(0xFF0A0A0B), Color(0xFFE5675A), Color(0xFF63C285))
-val LightPal = Pal(false, Color(0xFFF2F2F4), Color(0xFFFFFFFF), Color(0xFFE7E7EA), Color(0xFF111113), Color(0xFF65656C),
-    Color(0xFFD8D8DE), Color(0xFFE4E4E8), Color.White, Color(0xFFC6463A), Color(0xFF2E8B57))
+val DarkPal = Pal(
+    dark = true,
+    bg = Color(0xFF07070A),
+    card = Color(0xFF121218),
+    card2 = Color(0xFF1C1C26),
+    text = Color(0xFFF5F5FA),
+    muted = Color(0xFFA0A0B2),
+    line = Color(0xFF282836),
+    bubble = Color(0xFF242238),
+    onText = Color(0xFF07070A),
+    danger = Color(0xFFE5675A),
+    green = Color(0xFF63C285)
+)
+
+val LightPal = Pal(
+    dark = false,
+    bg = Color(0xFFF4F3F8),
+    card = Color(0xFFFFFFFF),
+    card2 = Color(0xFFEAE8F2),
+    text = Color(0xFF12121A),
+    muted = Color(0xFF646478),
+    line = Color(0xFFDAD7E6),
+    bubble = Color(0xFFE4E0F5),
+    onText = Color.White,
+    danger = Color(0xFFC6463A),
+    green = Color(0xFF2E8B57)
+)
 
 val LocalPal = staticCompositionLocalOf { DarkPal }
 val SerifF: FontFamily = FontFamily.Serif
@@ -68,20 +82,45 @@ val SansF: FontFamily = FontFamily.SansSerif
 
 @Composable
 fun LumiTheme(p0: Pal, content: @Composable () -> Unit) {
-    // Perf: LocalPal is a staticCompositionLocal, so handing it a fresh Pal instance on every recompose
-    // invalidates the whole subtree below. Build palette/scheme/typography once per actual token change
-    // and reuse the same instances in between (identical colours and type, just no repeated allocation).
-    val bg = Tok.bg(p0.dark, p0.bg); val card = Tok.card(p0.dark, p0.card)
-    val bubble = Tok.bubble(p0.bubble); val accent = Tok.accent; val font = S.ch("font", "Default")
+    val bg = Tok.bg(p0.dark, p0.bg)
+    val card = Tok.card(p0.dark, p0.card)
+    val card2 = Tok.card2(p0.dark, p0.card2)
+    val bubble = Tok.bubble(p0.bubble)
+    val accent = Tok.accent
+    val font = S.ch("font", "Default")
     val comp = Tok.composer(p0.dark)
-    val (p, scheme, typo) = androidx.compose.runtime.remember(p0, bg, card, bubble, accent, font, comp) {
-        val pal = p0.copy(bg = bg, card = card, bubble = bubble, accent = accent, composerOverride = comp)
-        val sch = if (pal.dark) darkColorScheme(primary = accent, onPrimary = if (accent.luminance() > 0.5f) Color(0xFF111113) else Color.White, background = pal.bg, surface = pal.card,
-            onSurface = pal.text, onBackground = pal.text, surfaceVariant = pal.card2, onSurfaceVariant = pal.muted, outline = pal.line,
-            surfaceContainerLow = pal.card, surfaceContainer = pal.card, surfaceContainerHigh = pal.card2, error = pal.danger)
-        else lightColorScheme(primary = accent, onPrimary = if (accent.luminance() > 0.5f) Color(0xFF111113) else Color.White, background = pal.bg, surface = pal.card,
-            onSurface = pal.text, onBackground = pal.text, surfaceVariant = pal.card2, onSurfaceVariant = pal.muted, outline = pal.line,
-            surfaceContainerLow = pal.card, surfaceContainer = pal.composer, surfaceContainerHigh = pal.card2, error = pal.danger)
+    val (p, scheme, typo) = androidx.compose.runtime.remember(p0, bg, card, card2, bubble, accent, font, comp) {
+        val line = if (p0.dark) lerp(card2, Color.White, 0.14f) else p0.line
+        val pal = p0.copy(bg = bg, card = card, card2 = card2, line = line, bubble = bubble, accent = accent, composerOverride = comp)
+        val sch = if (pal.dark) darkColorScheme(
+            primary = accent,
+            onPrimary = if (accent.luminance() > 0.5f) Color(0xFF111113) else Color.White,
+            background = pal.bg,
+            surface = pal.card,
+            onSurface = pal.text,
+            onBackground = pal.text,
+            surfaceVariant = pal.card2,
+            onSurfaceVariant = pal.muted,
+            outline = pal.line,
+            surfaceContainerLow = pal.card,
+            surfaceContainer = pal.card,
+            surfaceContainerHigh = pal.card2,
+            error = pal.danger
+        ) else lightColorScheme(
+            primary = accent,
+            onPrimary = if (accent.luminance() > 0.5f) Color(0xFF111113) else Color.White,
+            background = pal.bg,
+            surface = pal.card,
+            onSurface = pal.text,
+            onBackground = pal.text,
+            surfaceVariant = pal.card2,
+            onSurfaceVariant = pal.muted,
+            outline = pal.line,
+            surfaceContainerLow = pal.card,
+            surfaceContainer = pal.composer,
+            surfaceContainerHigh = pal.card2,
+            error = pal.danger
+        )
         val base = TextStyle(fontFamily = if (font == "Serif") SerifF else if (font == "System") FontFamily.Default else SansF, color = pal.text)
         val typ = Typography(
             bodyLarge = base.copy(fontSize = 16.sp, lineHeight = 24.sp),
@@ -93,8 +132,10 @@ fun LumiTheme(p0: Pal, content: @Composable () -> Unit) {
         )
         Triple(pal, sch, typ)
     }
-    // Long-press text selection (chat copy) wears the accent in both themes; the copy itself is
-    // Android's own selection toolbar, so no app toast ever doubles the system popup.
-    val sel = androidx.compose.runtime.remember(accent) { TextSelectionColors(handleColor = accent, backgroundColor = accent.copy(alpha = 0.28f)) }
-    CompositionLocalProvider(LocalPal provides p, LocalTextSelectionColors provides sel) { MaterialTheme(colorScheme = scheme, typography = typo, content = content) }
+    val sel = androidx.compose.runtime.remember(accent) {
+        TextSelectionColors(handleColor = accent, backgroundColor = accent.copy(alpha = 0.28f))
+    }
+    CompositionLocalProvider(LocalPal provides p, LocalTextSelectionColors provides sel) {
+        MaterialTheme(colorScheme = scheme, typography = typo, content = content)
+    }
 }

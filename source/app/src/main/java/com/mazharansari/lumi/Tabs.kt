@@ -265,7 +265,7 @@ fun BotsTab(state: LazyListState, navPad: Dp) {
                         Box {
                             Row(Modifier.stagger(i).fillMaxWidth().press(onLong = { menuFor = b }) { val bc = S.botChat(b); bc.unread = false; S.push(Screen.BotChat(b.id, bc.id)) }
                                 .padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                BotAvatar(b.avatar, 52.dp, if (S.streaming[c?.id ?: ""] == true) BotState.WORKING else BotState.DEFAULT, animate = false, bot = b)
+                                BotAvatar(b.avatar, 64.dp, if (S.streaming[c?.id ?: ""] == true) BotState.WORKING else BotState.DEFAULT, animate = false, bot = b)
                                 Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                                     Text(b.name, color = p.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(c?.msgs?.lastOrNull()?.text ?: b.instr, color = p.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -407,7 +407,7 @@ fun BotChatScreen(id: String, chatId: String = "") {
                 IconBtn(Ic.Edit, "Edit bot") { S.push(Screen.BotEdit(b.id)) }
             }
         })
-    VisiBotCompanion(b, c, Modifier.align(Alignment.TopEnd).padding(top = 120.dp, end = 10.dp))
+    if (!VoiceUi.call) VisiBotCompanion(b, c, Modifier.align(Alignment.TopEnd).padding(top = 120.dp, end = 10.dp))
     }
 }
 

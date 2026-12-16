@@ -89,7 +89,7 @@ fun SettingsScreen() {
             }
             SectionLabel("Appearance & Voice")
             Group {
-                SRow("Customize", Ic.Palette, sub = "Theme, colours, fonts, visi avatars & motion") { go("customize") }; Hair()
+                SRow("Customize", Ic.Palette, sub = "3 bot-matching themes & home avatar") { go("customize") }; Hair()
                 SRow("Voice & Live Call", Ic.GraphicEq, sub = "Gemini Live, Kokoro & natural speech") { go("voice") }; Hair()
                 SRow(Brand.NAME + " Browser", Ic.Globe, sub = "Theme, address bar & search engine") { go("browsercustomize") }
             }

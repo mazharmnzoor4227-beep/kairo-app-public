@@ -336,9 +336,9 @@ object S {
                 val deadlineMs = when {
                     deepResearch -> 600_000L
                     route == ToolFix29.Route.BUILD -> 300_000L
-                    route == ToolFix29.Route.HEAVY -> 180_000L
-                    route == ToolFix29.Route.CONNECTOR -> 180_000L
-                    else -> 75_000L }
+                    route == ToolFix29.Route.HEAVY -> 240_000L
+                    route == ToolFix29.Route.CONNECTOR -> 240_000L
+                    else -> 120_000L }
                 // Heartbeat: elapsed progress every 5s, never silent Thinking.
                 val ticker = scope.launch { while (true) { delay(5000)
                     if (streaming[c.id] != true) break
